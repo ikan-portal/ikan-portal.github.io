@@ -344,29 +344,38 @@
           <div>${renderStreetMapSlot('person-full-map', mapPins, 430, true)}</div>
           <div class="stack" style="gap:10px">
             ${renderTravelCalendar(emp.id, selDate, 'dashDate', 'dashCalYm', ctx)}
-            <div style="max-height:215px;overflow-y:auto;border:1px solid var(--border);border-radius:12px;padding:12px 14px;background:#fafcff">
-              <h3 class="mb-12">Chronological Day Travel Log (${route.trail.length})</h3>
-              ${route.trail.length ? `
-                <div class="timeline">
-                  ${route.trail.map((pt, i) => `
-                    <div class="timeline-row">
-                      <span class="timeline-time">${D.esc(pt.time || '#' + (i + 1))}</span>
-                      <span class="dot ${pt.kind === 'visit' ? 'dot-blue' : (pt.insideOffice ? 'dot-green' : 'dot-amber')}"></span>
-                      <div>
-                        <strong>${D.esc(pt.label)}</strong>
-                        <small class="place-name" data-lat="${pt.lat}" data-lng="${pt.lng}" style="display:block;color:var(--navy-800);font-weight:600">📍 ${D.esc(pt.placeName || getCachedPlaceName(pt.lat, pt.lng) || 'Loading place name…')}</small>
-                        <small style="display:block;font-size:11px">${pt.lat.toFixed(5)}, ${pt.lng.toFixed(5)}</small>
-                      </div>
-                      <div class="row" style="gap:4px">
-                        <a class="btn-sm" target="_blank" rel="noreferrer" href="https://www.google.com/maps?q=${pt.lat},${pt.lng}">Map ↗</a>
-                        ${isAdmin ? (pt.kind === 'visit'
-                          ? `<button type="button" class="btn-sm btn-primary" onclick="IKAN_MGMT.openEditVisitModal('${D.esc(pt.recordId)}')">Edit</button>`
-                          : `<button type="button" class="btn-sm btn-primary" onclick="IKAN_MGMT.openEditRoutePointModal('${D.esc(emp.id)}','${D.esc(selDate)}','${pt.kind}','${pt.kind === 'route' ? pt.routeIdx : D.esc(pt.id)}')">Edit</button>`) : ''}
-                      </div>
+            <div style="max-height:245px;overflow-y:auto;border:1px solid var(--border);border-radius:12px;padding:12px 14px;background:#fafcff">
+              ${(() => {
+                const logRows = summarizeTravelLog(route.trail);
+                return `
+                  <h3 class="mb-12">Chronological Day Travel Log (${logRows.length}${route.trail.length > logRows.length ? ` · ${route.trail.length} GPS pts` : ''})</h3>
+                  ${logRows.length ? `
+                    <div class="timeline">
+                      ${logRows.map((pt, i) => {
+                        const tLbl = pt.endTime && pt.endTime !== pt.startTime ? `${pt.startTime}–${pt.endTime}` : (pt.startTime || '#' + (i + 1));
+                        const titleTxt = pt.kind === 'visit' ? pt.label : (pt.placeName || pt.label);
+                        return `
+                          <div class="timeline-row">
+                            <span class="timeline-time" style="white-space:nowrap">${D.esc(tLbl)}</span>
+                            <span class="dot ${pt.kind === 'visit' ? 'dot-blue' : (pt.insideOffice ? 'dot-green' : 'dot-amber')}"></span>
+                            <div>
+                              <strong>${D.esc(titleTxt)}</strong>${pt.count > 1 ? ` <span class="badge badge-slate" style="font-size:10.5px">${pt.count} pts</span>` : ''}
+                              <small class="place-name" data-lat="${pt.lat}" data-lng="${pt.lng}" style="display:block;color:var(--navy-800);font-weight:600">📍 ${D.esc(pt.placeName || getCachedPlaceName(pt.lat, pt.lng) || 'Loading place name…')}</small>
+                              <small style="display:block;font-size:11px">${pt.lat.toFixed(5)}, ${pt.lng.toFixed(5)}</small>
+                            </div>
+                            <div class="row" style="gap:4px">
+                              <a class="btn-sm" target="_blank" rel="noreferrer" href="https://www.google.com/maps?q=${pt.lat},${pt.lng}">Map ↗</a>
+                              ${isAdmin ? (pt.kind === 'visit'
+                                ? `<button type="button" class="btn-sm btn-primary" onclick="IKAN_MGMT.openEditVisitModal('${D.esc(pt.recordId)}')">Edit</button>`
+                                : `<button type="button" class="btn-sm btn-primary" onclick="IKAN_MGMT.openEditRoutePointModal('${D.esc(emp.id)}','${D.esc(selDate)}','${pt.kind}','${pt.kind === 'route' ? pt.routeIdx : D.esc(pt.id)}')">Edit</button>`) : ''}
+                            </div>
+                          </div>
+                        `;
+                      }).join('')}
                     </div>
-                  `).join('')}
-                </div>
-              ` : `<p class="muted">No GPS route points saved on ${D.fmtDate(selDate)}. Click any <strong style="color:#15803d">green date</strong> in the calendar above to replay a recorded day.</p>`}
+                  ` : `<p class="muted">No GPS route points saved on ${D.fmtDate(selDate)}. Click any <strong style="color:#15803d">green date</strong> in the calendar above to replay a recorded day.</p>`}
+                `;
+              })()}
             </div>
           </div>
         </div>
@@ -778,6 +787,32 @@
     return { att, trail: combined, visits: dayVisits, logs: dayLogs, distanceKm: Number((calcDistM / 1000).toFixed(2)) };
   }
 
+  // Group consecutive GPS breadcrumbs on the same road/area into clean Chronological Day Travel Log rows
+  function summarizeTravelLog(trail) {
+    const out = [];
+    (trail || []).forEach(pt => {
+      const resolvedName = (pt.placeName || getCachedPlaceName(pt.lat, pt.lng) || '').trim();
+      const groupKey = pt.kind === 'visit'
+        ? ''
+        : (pt.insideOffice ? '__OFFICE__' : (resolvedName ? resolvedName.toLowerCase() : ''));
+      const prev = out[out.length - 1];
+      const canMerge = prev && pt.kind !== 'visit' && prev.kind !== 'visit' && (
+        (groupKey && groupKey === prev._key) ||
+        (!groupKey && !prev._key && D.distanceMetres(prev.lat, prev.lng, pt.lat, pt.lng) <= 220)
+      );
+      if (canMerge) {
+        prev.endTime = pt.time || prev.endTime;
+        prev.count = (prev.count || 1) + 1;
+        prev.endLat = pt.lat;
+        prev.endLng = pt.lng;
+        if (!prev.placeName && resolvedName) prev.placeName = resolvedName;
+      } else {
+        out.push({ ...pt, placeName: resolvedName || pt.placeName || '', startTime: pt.time || '', endTime: pt.time || '', count: 1, _key: groupKey });
+      }
+    });
+    return out;
+  }
+
   // Interactive Recorded-Dates Travel Calendar (Green = Saved Route Day, Red = Selected Date)
   const TRAVEL_CAL_MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
   function getRecordedDatesMap(empId) {
@@ -923,35 +958,44 @@
         <div class="stack" style="gap:12px">
           ${renderTravelCalendar(emp.id, selDate, 'liveDate', 'liveCalYm', ctx)}
           <div class="card stack" style="align-content:start;max-height:270px;overflow-y:auto">
-            <div class="between">
-              <h3>Chronological Day Travel Log (${route.trail.length})</h3>
-              <div class="row" style="gap:6px">
-                ${ctx.user.role === 'admin' ? `<button type="button" class="btn-sm btn-green" onclick="IKAN_MGMT.openEditRoutePointModal('${D.esc(emp.id)}','${D.esc(selDate)}','new','')">+ Add Location</button>` : `<small>${D.fmtDate(selDate)}</small>`}
-              </div>
-            </div>
-            ${route.trail.length ? `
-              <div class="timeline">
-                ${route.trail.map((pt, i) => `
-                  <div class="timeline-row">
-                    <span class="timeline-time">${D.esc(pt.time || '#' + (i + 1))}</span>
-                    <span class="dot ${pt.kind === 'visit' ? 'dot-blue' : (pt.insideOffice ? 'dot-green' : 'dot-amber')}"></span>
-                    <div>
-                      <strong>${D.esc(pt.label)}</strong>
-                      <small class="place-name" data-lat="${pt.lat}" data-lng="${pt.lng}" style="display:block;color:var(--navy-800);font-weight:600">📍 ${D.esc(pt.placeName || getCachedPlaceName(pt.lat, pt.lng) || 'Loading place name…')}</small>
-                      <small style="display:block;font-size:11px">${pt.lat.toFixed(5)}, ${pt.lng.toFixed(5)}${pt.acc ? ' · ±' + pt.acc + 'm' : ''}</small>
-                    </div>
-                    <div class="row" style="gap:4px">
-                      <a class="btn-sm" target="_blank" rel="noreferrer" href="https://www.google.com/maps?q=${pt.lat},${pt.lng}">Map ↗</a>
-                      ${ctx.user.role === 'admin' ? (
-                        pt.kind === 'visit'
-                          ? `<button type="button" class="btn-sm btn-primary" onclick="IKAN_MGMT.openEditVisitModal('${D.esc(pt.recordId)}')">Edit</button>`
-                          : `<button type="button" class="btn-sm btn-primary" onclick="IKAN_MGMT.openEditRoutePointModal('${D.esc(emp.id)}','${D.esc(selDate)}','${pt.kind}','${pt.kind === 'route' ? pt.routeIdx : D.esc(pt.id)}')">Edit</button>`
-                      ) : ''}
-                    </div>
+            ${(() => {
+              const logRows = summarizeTravelLog(route.trail);
+              return `
+                <div class="between">
+                  <h3>Chronological Day Travel Log (${logRows.length}${route.trail.length > logRows.length ? ` · ${route.trail.length} GPS pts` : ''})</h3>
+                  <div class="row" style="gap:6px">
+                    ${ctx.user.role === 'admin' ? `<button type="button" class="btn-sm btn-green" onclick="IKAN_MGMT.openEditRoutePointModal('${D.esc(emp.id)}','${D.esc(selDate)}','new','')">+ Add Location</button>` : `<small>${D.fmtDate(selDate)}</small>`}
                   </div>
-                `).join('')}
-              </div>
-            ` : `<p class="muted" style="padding:14px 0">No GPS route saved for ${D.esc(emp.name)} on ${D.fmtDate(selDate)}. Click any <strong style="color:#15803d">green date</strong> in the calendar above${ctx.user.role === 'admin' ? ' or click <strong>+ Add Location</strong>' : ''}.</p>`}
+                </div>
+                ${logRows.length ? `
+                  <div class="timeline">
+                    ${logRows.map((pt, i) => {
+                      const tLbl = pt.endTime && pt.endTime !== pt.startTime ? `${pt.startTime}–${pt.endTime}` : (pt.startTime || '#' + (i + 1));
+                      const titleTxt = pt.kind === 'visit' ? pt.label : (pt.placeName || pt.label);
+                      return `
+                        <div class="timeline-row">
+                          <span class="timeline-time" style="white-space:nowrap">${D.esc(tLbl)}</span>
+                          <span class="dot ${pt.kind === 'visit' ? 'dot-blue' : (pt.insideOffice ? 'dot-green' : 'dot-amber')}"></span>
+                          <div>
+                            <strong>${D.esc(titleTxt)}</strong>${pt.count > 1 ? ` <span class="badge badge-slate" style="font-size:10.5px">${pt.count} pts</span>` : ''}
+                            <small class="place-name" data-lat="${pt.lat}" data-lng="${pt.lng}" style="display:block;color:var(--navy-800);font-weight:600">📍 ${D.esc(pt.placeName || getCachedPlaceName(pt.lat, pt.lng) || 'Loading place name…')}</small>
+                            <small style="display:block;font-size:11px">${pt.lat.toFixed(5)}, ${pt.lng.toFixed(5)}${pt.acc ? ' · ±' + pt.acc + 'm' : ''}</small>
+                          </div>
+                          <div class="row" style="gap:4px">
+                            <a class="btn-sm" target="_blank" rel="noreferrer" href="https://www.google.com/maps?q=${pt.lat},${pt.lng}">Map ↗</a>
+                            ${ctx.user.role === 'admin' ? (
+                              pt.kind === 'visit'
+                                ? `<button type="button" class="btn-sm btn-primary" onclick="IKAN_MGMT.openEditVisitModal('${D.esc(pt.recordId)}')">Edit</button>`
+                                : `<button type="button" class="btn-sm btn-primary" onclick="IKAN_MGMT.openEditRoutePointModal('${D.esc(emp.id)}','${D.esc(selDate)}','${pt.kind}','${pt.kind === 'route' ? pt.routeIdx : D.esc(pt.id)}')">Edit</button>`
+                            ) : ''}
+                          </div>
+                        </div>
+                      `;
+                    }).join('')}
+                  </div>
+                ` : `<p class="muted" style="padding:14px 0">No GPS route saved for ${D.esc(emp.name)} on ${D.fmtDate(selDate)}. Click any <strong style="color:#15803d">green date</strong> in the calendar above${ctx.user.role === 'admin' ? ' or click <strong>+ Add Location</strong>' : ''}.</p>`}
+              `;
+            })()}
           </div>
         </div>
       </div>

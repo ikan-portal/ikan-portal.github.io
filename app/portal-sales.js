@@ -424,6 +424,16 @@
     const greet = hr < 12 ? 'Good morning' : (hr < 17 ? 'Good afternoon' : 'Good evening');
 
     return `
+      ${D.isDemoMode() ? `
+        <div class="between mb-12" style="background:linear-gradient(90deg,#fffbeb,#fef3c7);border:1.5px solid #f59e0b;border-radius:12px;padding:10px 16px;gap:10px">
+          <div style="font-size:13px;color:#78350f">
+            <strong>🎬 FULL SALES DEMO MODE (${D.esc(ctx.user.name.toUpperCase())})</strong> — Complete workday, pre-filled meeting form, submitted visits, attendance, leave, tasks &amp; chat loaded in memory. Your real Google Sheet is 100% safe &amp; untouched.
+          </div>
+          <div class="row" style="gap:6px">
+            <a class="btn-sm btn-primary" href="../management/?demo=1">Management Demo →</a>
+          </div>
+        </div>
+      ` : ''}
       <!-- Primary 3-Control Header Card (Section 07: ONLY START WORK, ADD MEETING, END WORK) -->
       <div class="card card-dark between mb-16">
         <div class="row">
@@ -519,7 +529,21 @@
       otherMeetingDesc: '', description: '', remarks: '', arrivalTime: '', departureTime: '', fieldTripNumber: null
     };
   }
-  function ensureDrafts(empId) { if (!DRAFTS.length) { DRAFTS = [blankDraft(empId)]; DRAFT_IDX = 0; } }
+  function ensureDrafts(empId) {
+    if (!DRAFTS.length) {
+      if (D.isDemoMode()) {
+        const samples = {
+          adil: { companyName: 'Aldar Properties PJSC', companyType: 'Developer', personName: 'Eng. Omar Al Zaabi', designation: 'Project Director', countryCode: '+971', contactNumber: '507784412', emailId: 'o.zaabi@aldar.com', meetingType: 'Project Site Visit', description: 'Presented AquaMix Flexible Tile Adhesive C2TE S1 & Epoxy Grout system for Dubai South residential towers mock-up. Site QA/QC approved pull-off test results.', remarks: 'BOQ quantities (approx. 120 pallets) to be shared Tuesday; commercial quotation requested.' },
+          ajay: { companyName: 'Binghatti Developers LLC', companyType: 'Developer', personName: 'Eng. Karim Nassar', designation: 'Senior Procurement Engineer', countryCode: '+971', contactNumber: '554192208', emailId: 'k.nassar@binghatti.com', meetingType: 'Quotation Follow-up', description: 'Reviewed monthly call-off pricing for 60-ton Flexible Tile Adhesive & Waterproofing Membrane across Business Bay project.', remarks: 'Technical submittal approved; commercial sign-off scheduled this week.' },
+          jenny: { companyName: 'Azizi Developments PJSC', companyType: 'Developer', personName: 'Priya Nair', designation: 'Lead Specification Architect', countryCode: '+971', contactNumber: '528841190', emailId: 'priya.nair@azizidevelopments.com', meetingType: 'Sample Submission', description: 'Delivered AquaMix Natural Stone Penetrating Sealer & 24-color designer grout shade card for Riviera Phase 4 luxury apartments.', remarks: 'Specified in master finishes schedule; showroom sample board requested.' }
+        };
+        DRAFTS = [{ ...blankDraft(empId), ...(samples[empId] || samples.adil) }];
+      } else {
+        DRAFTS = [blankDraft(empId)];
+      }
+      DRAFT_IDX = 0;
+    }
+  }
 
   function renderAddMeeting(ctx) {
     const st = D.getState();

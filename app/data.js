@@ -872,14 +872,31 @@
       ...(STATE.leaveRequests || []).filter(r => !String(r.id).startsWith('demo-lv-'))
     ];
 
-    STATE.chatMessages = [
-      { id: 'demo-c-1', employeeId: 'adil', senderId: 'shylesh', senderName: 'Shylesh', senderRole: 'manager', text: 'Good morning Adil! Please share an update right after the Emaar Business Bay site visit.', at: today + ' 08:40 UAE' },
-      { id: 'demo-c-2', employeeId: 'adil', senderId: 'adil', senderName: 'Adil', senderRole: 'salesperson', text: 'Done sir — mock-up approved by Eng. Tariq! Visit report submitted with GPS & moving to Al Habtoor next.', at: today + ' 10:18 UAE' },
-      { id: 'demo-c-3', employeeId: 'ajay', senderId: 'ajay', senderName: 'Ajay', senderRole: 'salesperson', text: 'Back in office after Sobha Marina & Damac JLT visits. Sobha confirmed 45 pallets call-off.', at: today + ' 12:12 UAE' },
-      { id: 'demo-c-4', employeeId: 'ajay', senderId: 'shylesh', senderName: 'Shylesh', senderRole: 'manager', text: 'Excellent work Ajay! Let’s finalize dispatch dates with warehouse today.', at: today + ' 12:18 UAE' },
-      { id: 'demo-c-5', employeeId: 'jenny', senderId: 'jenny', senderName: 'Jenny', senderRole: 'salesperson', text: 'Submitted AED 145K quotation to Al Futtaim & completed Meraas presentation. All 3 visit reports logged!', at: today + ' 14:05 UAE' },
-      { id: 'demo-c-6', employeeId: 'jenny', senderId: 'shylesh', senderName: 'Shylesh', senderRole: 'manager', text: 'Great job Jenny! Please send the Meraas prequalification pack tomorrow morning.', at: today + ' 14:15 UAE' },
-      ...(STATE.chatMessages || []).filter(m => !String(m.id).startsWith('demo-c-'))
+    const demoChats = {
+      adil: [
+        { id: 'demo-c-1', senderId: 'shylesh', senderName: 'Shylesh', senderRole: 'manager', text: 'Good morning Adil! Please share an update right after the Emaar Business Bay site visit.', at: today + ' 08:40 UAE' },
+        { id: 'demo-c-2', senderId: 'adil', senderName: 'Adil', senderRole: 'salesperson', text: 'Done sir — mock-up approved by Eng. Tariq! Visit report submitted with GPS & moving to Al Habtoor next.', at: today + ' 10:18 UAE' },
+        { id: 'demo-c-2b', senderId: 'shylesh', senderName: 'Shylesh', senderRole: 'manager', text: 'Great work! Let me know once Nakheel Palm West Beach feedback is in.', at: today + ' 13:55 UAE' }
+      ],
+      ajay: [
+        { id: 'demo-c-3', senderId: 'ajay', senderName: 'Ajay', senderRole: 'salesperson', text: 'Back in office after Sobha Marina & Damac JLT visits. Sobha confirmed 45 pallets call-off.', at: today + ' 12:12 UAE' },
+        { id: 'demo-c-4', senderId: 'shylesh', senderName: 'Shylesh', senderRole: 'manager', text: 'Excellent work Ajay! Let’s finalize dispatch dates with warehouse today.', at: today + ' 12:18 UAE' }
+      ],
+      jenny: [
+        { id: 'demo-c-5', senderId: 'jenny', senderName: 'Jenny', senderRole: 'salesperson', text: 'Submitted AED 145K quotation to Al Futtaim & completed Meraas presentation. All 3 visit reports logged!', at: today + ' 14:05 UAE' },
+        { id: 'demo-c-6', senderId: 'shylesh', senderName: 'Shylesh', senderRole: 'manager', text: 'Great job Jenny! Please send the Meraas prequalification pack tomorrow morning.', at: today + ' 14:15 UAE' }
+      ]
+    };
+    STATE.chats = {
+      adil: [...demoChats.adil, ...((STATE.chats && STATE.chats.adil) || []).filter(m => !String(m.id).startsWith('demo-c-'))],
+      ajay: [...demoChats.ajay, ...((STATE.chats && STATE.chats.ajay) || []).filter(m => !String(m.id).startsWith('demo-c-'))],
+      jenny: [...demoChats.jenny, ...((STATE.chats && STATE.chats.jenny) || []).filter(m => !String(m.id).startsWith('demo-c-'))]
+    };
+    STATE.pendingReports = [
+      { id: 'demo-pend-1', salespersonId: 'adil', date: today, companyName: 'Aldar Properties PJSC', companyType: 'Developer', personName: 'Eng. Omar Al Zaabi', designation: 'Project Director', countryCode: '+971', contactNumber: '507784412', emailId: 'o.zaabi@aldar.com', meetingType: 'Project Site Visit', description: 'Follow-up on AquaMix C2TE S1 & Epoxy Grout specifications for Dubai South villa community (Phase 2).', remarks: 'Waiting for BOQ volume sheet to issue formal quotation.', savedAt: today + 'T14:20:00Z' },
+      { id: 'demo-pend-2', salespersonId: 'ajay', date: today, companyName: 'Binghatti Developers LLC', companyType: 'Developer', personName: 'Eng. Karim Nassar', designation: 'Senior Procurement Engineer', countryCode: '+971', contactNumber: '554192208', emailId: 'k.nassar@binghatti.com', meetingType: 'Quotation Follow-up', description: 'Reviewed pricing for 60-ton Flexible Tile Adhesive monthly supply agreement for Business Bay tower.', remarks: 'Technical approval complete; final commercial sign-off pending.', savedAt: today + 'T13:10:00Z' },
+      { id: 'demo-pend-3', salespersonId: 'jenny', date: today, companyName: 'Azizi Developments PJSC', companyType: 'Developer', personName: 'Priya Nair', designation: 'Lead Specification Architect', countryCode: '+971', contactNumber: '528841190', emailId: 'priya.nair@azizidevelopments.com', meetingType: 'Sample Submission', description: 'Delivered AquaMix Natural Stone Sealer & 24-color designer grout shade kit for Riviera Phase 4.', remarks: 'Requested sample board for client showroom next week.', savedAt: today + 'T15:00:00Z' },
+      ...(STATE.pendingReports || []).filter(r => !String(r.id).startsWith('demo-pend-'))
     ];
 
     STATE.meetingReviews = [

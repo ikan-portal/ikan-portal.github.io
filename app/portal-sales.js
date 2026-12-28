@@ -107,6 +107,7 @@
       sales: { h1: 'Sales Team<br>Portal', tag: 'Less Manual Work. More Productivity.', sub: 'Sign in with your IKAN sales employee credentials', label: 'Employee ID / Email' },
       management: { h1: 'Management<br>Dashboard', tag: 'One Platform. Complete Tracking.', sub: 'Sign in with your IKAN management credentials', label: 'Management ID / Email' },
       accounts: { h1: 'Accounts<br>Portal', tag: 'Accurate Data. Connected Performance.', sub: 'Sign in with your IKAN accounts credentials', label: 'Accounts ID / Email' },
+      tracking: { h1: 'Live GPS<br>Tracking', tag: 'Real-Time Routes. Complete Field Visibility.', sub: 'Sign in with your IKAN management credentials to track sales routes', label: 'Management ID / Email' },
       tv: { h1: 'Management<br>Dashboard', tag: 'One Platform. Complete Tracking.', sub: 'Authorized sign-in to launch Office TV Display', label: 'Management ID / Email' }
     }[mode] || { h1: 'Sales Team<br>Portal', tag: 'Less Manual Work. More Productivity.', sub: 'Sign in to your IKAN workspace', label: 'Email / Username' };
 

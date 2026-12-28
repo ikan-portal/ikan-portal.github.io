@@ -552,7 +552,7 @@
       return { user: null, error: 'Authorized Accounts Department credentials required.' };
     }
 
-    if (PORTAL_MODE === 'management' || PORTAL_MODE === 'tv') {
+    if (PORTAL_MODE === 'management' || PORTAL_MODE === 'tv' || PORTAL_MODE === 'tracking') {
       const mg = MANAGEMENT_USERS.find(u => u.id === id || u.name.toLowerCase() === id || u.email.toLowerCase() === id);
       if (mg && pw === STATE.passwords[mg.id]) return { user: { ...mg }, error: '' };
       return { user: null, error: 'Authorized Management credentials required.' };

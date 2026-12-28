@@ -750,16 +750,30 @@
 
     // Merge chronological breadcrumbs + visits (preserving full daily travel path)
     const baseTrail = savedPts.length ? savedPts : dayLogs;
-    const combined = [...baseTrail, ...dayVisits].filter(p => !isNaN(p.lat) && !isNaN(p.lng));
-    combined.sort((a, b) => String(a.time || '').localeCompare(String(b.time || '')));
+    const combinedRaw = [...baseTrail, ...dayVisits].filter(p => !isNaN(p.lat) && !isNaN(p.lng));
+    combinedRaw.sort((a, b) => String(a.time || '').localeCompare(String(b.time || '')));
 
-    // Compute total travelled distance along chronological points
-    let calcDistM = att ? Number(att.travelDistanceM || 0) : 0;
-    if (calcDistM === 0 && combined.length >= 2) {
+    // Filter out single low-accuracy teleport spikes (e.g. desktop Wi-Fi ±100m ping mixed with phone ±5m GPS)
+    const combined = combinedRaw.filter((pt, i, arr) => {
+      if (pt.kind === 'visit' || !pt.acc || pt.acc < 75 || arr.length < 3) return true;
+      const prev = arr[i - 1], next = arr[i + 1];
+      if (!prev || !next) return true;
+      const dPrev = D.distanceMetres(prev.lat, prev.lng, pt.lat, pt.lng);
+      const dNext = D.distanceMetres(pt.lat, pt.lng, next.lat, next.lng);
+      const dBridge = D.distanceMetres(prev.lat, prev.lng, next.lat, next.lng);
+      if (dPrev > 1500 && dNext > 1500 && dBridge < Math.min(dPrev, dNext) * 0.6) return false;
+      return true;
+    });
+
+    // Compute total travelled distance directly along cleaned chronological points
+    let calcDistM = 0;
+    if (combined.length >= 2) {
       for (let i = 1; i < combined.length; i++) {
         const d = D.distanceMetres(combined[i - 1].lat, combined[i - 1].lng, combined[i].lat, combined[i].lng);
         if (d < 80000) calcDistM += d;
       }
+    } else if (att) {
+      calcDistM = Number(att.travelDistanceM || 0);
     }
     return { att, trail: combined, visits: dayVisits, logs: dayLogs, distanceKm: Number((calcDistM / 1000).toFixed(2)) };
   }
@@ -891,7 +905,7 @@
       <!-- Full-Day Travel KPI Strip -->
       <div class="grid-4 mb-16">
         <div class="kpi-card"><span class="kpi-label">Current Status (${D.esc(emp.name)})</span><span class="kpi-val" style="font-size:19px">${D.esc(status.label)}</span><span class="kpi-sub">${D.esc(status.detail)}</span></div>
-        <div class="kpi-card"><span class="kpi-label">Day Distance Travelled</span><span class="kpi-val" style="color:var(--blue-500)">${route.distanceKm} km</span><span class="kpi-sub">Date: ${D.fmtDate(selDate)}</span></div>
+        <div class="kpi-card"><span class="kpi-label">Day Distance Travelled</span><span id="live-day-km" class="kpi-val" style="color:var(--blue-500)">${route.distanceKm} km</span><span class="kpi-sub">Date: ${D.fmtDate(selDate)}</span></div>
         <div class="kpi-card"><span class="kpi-label">Saved Route Points</span><span class="kpi-val">${route.trail.length}</span><span class="kpi-sub">${route.visits.length} geolocated customer visit(s)</span></div>
         <div class="kpi-card"><span class="kpi-label">Field Trips</span><span class="kpi-val">${route.att ? (route.att.fieldTrips || []).length : 0}</span><span class="kpi-sub">${route.att ? `Shift ${route.att.startTime} – ${route.att.endTime || 'Active'}` : 'Historical visit route'}</span></div>
       </div>
@@ -3404,6 +3418,10 @@
                 ctrl.driveMin = Math.max(1, Math.round(r0.duration / 60));
                 const infoEl = document.getElementById(domId + '-info');
                 if (infoEl) infoEl.textContent = `Road route: ${ctrl.totalKm} km · ~${ctrl.driveMin} min drive`;
+                if (domId === 'live-track-map') {
+                  const kpiKm = document.getElementById('live-day-km');
+                  if (kpiKm) kpiKm.textContent = `${ctrl.totalKm} km`;
+                }
               }
             })
             .catch(() => { /* offline fallback already drawn cleanly */ });

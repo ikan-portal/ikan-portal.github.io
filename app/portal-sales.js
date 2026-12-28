@@ -203,23 +203,30 @@
     const inside = prevInside === true ? dist <= (radius + 15) : dist <= radius;
     const nowMs = Date.now();
 
-    if (!inside && att.lastLat && att.lastLng && acc <= 85) {
+    // Anti-teleport & dual-device guard: ignore low-accuracy desktop/Wi-Fi spikes jumping away from recent high-accuracy phone GPS
+    att.routePoints = att.routePoints || [];
+    const lastPt = att.routePoints[att.routePoints.length - 1];
+    const movedM = lastPt ? D.distanceMetres(Number(lastPt.lat), Number(lastPt.lng), Number(lat), Number(lng)) : 999;
+    const lastAcc = lastPt ? Number(lastPt.acc || 0) : 0;
+    const dtSec = lastPt && lastPt.ts ? Math.max(1, (nowMs - lastPt.ts) / 1000) : 999;
+    if (lastPt && acc >= 75 && lastAcc > 0 && lastAcc <= 35 && movedM > 800 && dtSec < 600) return;
+    if (lastPt && movedM > 3500 && dtSec < 60) return;
+
+    if (!inside && att.lastLat && att.lastLng && acc <= 65) {
       const step = D.distanceMetres(Number(att.lastLat), Number(att.lastLng), Number(lat), Number(lng));
-      if (step >= 20 && step < 15000) {
+      if (step >= 20 && step < 3500) {
         att.travelDistanceM = (att.travelDistanceM || 0) + step;
         const openTrip = (att.fieldTrips || []).find(t => !t.returnTime);
         if (openTrip) openTrip.distanceM = (openTrip.distanceM || 0) + step;
       }
     }
 
-    // Save high-precision full-day chronological travel route breadcrumb (every >= 15m move or >= 20s)
-    att.routePoints = att.routePoints || [];
-    const lastPt = att.routePoints[att.routePoints.length - 1];
-    const movedM = lastPt ? D.distanceMetres(Number(lastPt.lat), Number(lastPt.lng), Number(lat), Number(lng)) : 999;
+    // Save high-precision full-day chronological travel route breadcrumb (every >= 15m move or >= 20s, with HH:MM:SS)
     if (isFirst || movedM >= 15 || (nowMs - LAST_GPS_LOG_AT >= 20000)) {
       if (att.routePoints.length < 900) {
         const ptObj = {
-          t: D.nowTimeHm(),
+          t: D.nowTimeHms(),
+          ts: nowMs,
           lat: Number(lat),
           lng: Number(lng),
           acc: Math.round(acc),

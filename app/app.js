@@ -34,7 +34,7 @@
   function defaultPageFor(user) {
     if (!user) return '';
     if (D.PORTAL_MODE === 'tv') return 'tv';
-    if (D.PORTAL_MODE === 'tracking') return 'live';
+    if (D.PORTAL_MODE === 'map') return 'live';
     if (D.PORTAL_MODE === 'accounts' || user.role === 'accounts') return 'accounts';
     if (user.role === 'salesperson') return 'home';
     return 'overview';
@@ -46,9 +46,9 @@
     const pendLeave = st.leaveRequests.filter(r => r.status === 'Pending').length;
     const openTasks = st.tasks.filter(t => !['Completed', 'Cancelled'].includes(t.status) && (user.role !== 'salesperson' || t.salespersonId === user.id)).length;
 
-    if (D.PORTAL_MODE === 'tracking') {
+    if (D.PORTAL_MODE === 'map') {
       return [
-        { id: 'live', label: 'Live Route Map', pages: ['live'] },
+        { id: 'live', label: 'Route Map', pages: ['live'] },
         { id: 'trips', label: 'Field Trips Log', pages: ['trips'] }
       ];
     }
@@ -135,7 +135,7 @@
       sales: 'Sales Team Portal',
       management: 'Management Dashboard',
       accounts: 'Accounts Portal',
-      tracking: 'Live GPS Tracking',
+      map: 'Field Route Map',
       tv: 'Office TV Display'
     }[D.PORTAL_MODE] || 'IKAN Portal';
 

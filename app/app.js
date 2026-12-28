@@ -219,7 +219,7 @@
     CTX.user = res.user;
     CTX.loginError = '';
     CTX.page = defaultPageFor(res.user);
-    D.saveSession(res.user);
+    D.saveSession(res.user, fd.get('remember') !== null);
     render();
   }
 

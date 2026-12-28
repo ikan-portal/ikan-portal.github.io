@@ -141,7 +141,7 @@
                 <input id="login-pw" name="password" type="password" autocomplete="current-password" placeholder="Enter password" required>
               </div>
               <div class="between mb-16" style="font-size:12.5px;color:#9eb8d2">
-                <label class="row" style="gap:6px;cursor:pointer;color:#b8cfe5"><input type="checkbox" checked style="width:auto;margin:0"> Remember me</label>
+                <label class="row" style="gap:6px;cursor:pointer;color:#b8cfe5"><input type="checkbox" name="remember" checked style="width:auto;margin:0"> Stay signed in on this device</label>
                 <span>Secure role-based access</span>
               </div>
               <button type="submit" class="btn-red btn-lg" style="width:100%">Sign In</button>

@@ -564,8 +564,26 @@
     return { user: null, error: 'Invalid employee ID/email or password.' };
   }
 
-  function saveSession(u) { u ? sessionStorage.setItem(SESSION_KEY, JSON.stringify(u)) : sessionStorage.removeItem(SESSION_KEY); }
-  function loadSession() { try { return JSON.parse(sessionStorage.getItem(SESSION_KEY) || 'null'); } catch { return null; } }
+  function saveSession(u, remember) {
+    if (!u) {
+      try { localStorage.removeItem(SESSION_KEY); } catch {}
+      try { sessionStorage.removeItem(SESSION_KEY); } catch {}
+      return;
+    }
+    const raw = JSON.stringify(u);
+    try { sessionStorage.setItem(SESSION_KEY, raw); } catch {}
+    if (remember !== false) {
+      try { localStorage.setItem(SESSION_KEY, raw); } catch {}
+    } else {
+      try { localStorage.removeItem(SESSION_KEY); } catch {}
+    }
+  }
+  function loadSession() {
+    try {
+      const raw = sessionStorage.getItem(SESSION_KEY) || localStorage.getItem(SESSION_KEY);
+      return raw ? JSON.parse(raw) : null;
+    } catch { return null; }
+  }
 
   function getTodayAttendance(empId) {
     const today = todayIso();

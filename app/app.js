@@ -7,8 +7,18 @@
   const A = global.IKAN_ACCOUNTS;
   const M = global.IKAN_MGMT;
 
+  function resolveDirectSalesUser() {
+    if (D.PORTAL_MODE !== 'sales') return null;
+    const directId = String(global.__IKAN_DIRECT_USER__ || '').trim().toLowerCase();
+    if (!directId) return null;
+    const sp = D.getActiveEmployees().find(e => e.id === directId);
+    return sp ? { ...sp, role: 'salesperson', isDirectLink: true } : null;
+  }
+
+  const DIRECT_USER = resolveDirectSalesUser();
+
   const CTX = {
-    user: D.loadSession(),
+    user: DIRECT_USER || D.loadSession(),
     page: '',
     loginError: '',
     mobileMenu: false,
@@ -178,7 +188,7 @@
           <div class="topbar-meta">
             <span class="topbar-pill hide-mobile">${st.settings.appsScriptUrl ? (st.syncPending ? 'Offline' : 'Cloud Synced') : 'Local'}</span>
             <button type="button" class="topbar-btn" onclick="IKAN_APP.openNotifications()">Alerts (${alerts.length})</button>
-            <button type="button" class="topbar-btn" onclick="IKAN_APP.logout()">Sign Out</button>
+            ${DIRECT_USER ? '' : '<button type="button" class="topbar-btn" onclick="IKAN_APP.logout()">Sign Out</button>'}
           </div>
         </header>
 

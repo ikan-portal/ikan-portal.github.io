@@ -323,7 +323,7 @@
       <!-- 4-KPI Summary Strip -->
       <div class="grid-4 mb-16">
         <div class="kpi-card"><span class="kpi-label">Attendance (${D.fmtDate(selDate)})</span><span class="kpi-val">${D.fmtDuration(daySum.credited)}</span><span class="kpi-sub">In: ${dayAtt ? dayAtt.startTime : '—'} · Off ${D.fmtDuration(daySum.office)} / Fld ${D.fmtDuration(daySum.outside)}</span></div>
-        <div class="kpi-card"><span class="kpi-label">Travel &amp; Visits</span><span class="kpi-val">${route.distanceKm} km · ${empVisitsAll.length}</span><span class="kpi-sub">${todayVisitsCnt} today · ${route.trail.length} route pts on ${D.fmtDate(selDate)}</span></div>
+        <div class="kpi-card"><span class="kpi-label">Travel &amp; Visits</span><span class="kpi-val"><span id="dash-day-km">${route.distanceKm} km</span> · ${empVisitsAll.length}</span><span class="kpi-sub">${todayVisitsCnt} today · ${route.trail.length} route pts on ${D.fmtDate(selDate)}</span></div>
         <div class="kpi-card"><span class="kpi-label">Sales (${yr} · ${D.esc(period)})</span><span class="kpi-val" style="color:var(--blue-500)">${sm.achievement !== null ? sm.achievement.toFixed(1) + '%' : 'Not Entered'}</span><span class="kpi-sub">${sm.totalActual !== null ? D.fmtAed(sm.totalActual) : 'Awaiting upload'}</span></div>
         <div class="kpi-card"><span class="kpi-label">Leave &amp; Open Tasks</span><span class="kpi-val">${lvSum.available}d · ${empTasks.filter(t => !['Completed', 'Cancelled'].includes(t.status)).length}</span><span class="kpi-sub">${lvSum.pendingCount} pending leave · ${empMsgs.length} chat msg(s)</span></div>
       </div>
@@ -3305,10 +3305,15 @@
     const oLat = Number(st.settings.officeLat || 25.1080264);
     const oLng = Number(st.settings.officeLng || 55.2265437);
     const validPins = (pins || []).filter(p => p.lat && p.lng && !isNaN(Number(p.lat)) && !isNaN(Number(p.lng)));
-    const gmapsStops = [[oLat, oLng], ...validPins.slice(0, 9).map(p => [Number(p.lat), Number(p.lng)])];
+    const gmapsSample = validPins.length <= 10 ? validPins : [
+      validPins[0],
+      ...Array.from({ length: 8 }, (_, i) => validPins[Math.floor(((i + 1) / 9) * (validPins.length - 1))]),
+      validPins[validPins.length - 1]
+    ];
+    const gmapsStops = gmapsSample.map(p => [Number(p.lat), Number(p.lng)]);
     const gmapsDirUrl = gmapsStops.length > 1
       ? 'https://www.google.com/maps/dir/' + gmapsStops.map(([la, ln]) => `${la.toFixed(6)},${ln.toFixed(6)}`).join('/')
-      : st.settings.officeMapsUrl;
+      : (gmapsStops.length === 1 ? `https://www.google.com/maps?q=${gmapsStops[0][0].toFixed(6)},${gmapsStops[0][1].toFixed(6)}` : st.settings.officeMapsUrl);
 
     PENDING_MAPS.push({ domId, pins: validPins, height: height || 320, fullTrail: Boolean(fullTrail) });
     return `
@@ -3360,28 +3365,37 @@
         const map = global.L.map(el, { scrollWheelZoom: false, layers: [osm] }).setView([oLat, oLng], 12);
         global.L.control.layers({ 'Street Map': osm, 'Satellite': esriSat }, null, { position: 'topright' }).addTo(map);
 
-        // IKAN Office Geofence Circle & Start Marker
+        // IKAN Office 50m Geofence Reference Marker (never prepended as a fake route waypoint!)
         global.L.circle([oLat, oLng], { radius: radM, color: '#16a34a', fillColor: '#16a34a', fillOpacity: 0.16, weight: 2 }).addTo(map);
-        global.L.marker([oLat, oLng], { icon: makeNumberedIcon('S', '#16a34a') })
-          .bindPopup('<strong>IKAN Office (Start)</strong><br>Geofence: ' + radM + 'm').addTo(map);
+        global.L.marker([oLat, oLng], { icon: makeNumberedIcon('O', '#0f766e') })
+          .bindPopup('<strong>IKAN Office</strong><br>Geofence: ' + radM + 'm').addTo(map);
 
-        const waypoints = [[oLat, oLng]];
+        const waypoints = [];
         const limit = fullTrail ? 250 : 14;
         const cleanPins = pins.slice(0, limit);
+        const stepPin = cleanPins.length > 14 ? Math.ceil(cleanPins.length / 10) : 1;
         cleanPins.forEach((p, idx) => {
           const ll = [Number(p.lat), Number(p.lng)];
           // Deduplicate consecutive identical coordinates for cleaner routing
           const prev = waypoints[waypoints.length - 1];
-          if (D.distanceMetres(prev[0], prev[1], ll[0], ll[1]) > 15) waypoints.push(ll);
+          if (!prev || D.distanceMetres(prev[0], prev[1], ll[0], ll[1]) > 15) waypoints.push(ll);
+          const isFirst = idx === 0;
           const isLast = idx === cleanPins.length - 1;
-          const badgeTxt = isLast && fullTrail ? 'E' : String(idx + 1);
-          const bg = isLast && fullTrail ? '#ca1933' : (p.color || '#2563eb');
-          global.L.marker(ll, { icon: makeNumberedIcon(badgeTxt, bg) })
-            .bindPopup(`<strong>${D.esc(p.label || 'Stop ' + (idx + 1))}</strong><br><small>${ll[0].toFixed(5)}, ${ll[1].toFixed(5)}</small><br><a target="_blank" rel="noreferrer" href="https://www.google.com/maps?q=${ll[0]},${ll[1]}">Open in Google Maps ↗</a>`)
-            .addTo(map);
+          const isVisit = String(p.label || '').includes('Visit:');
+          if (!fullTrail || isFirst || isLast || isVisit || idx % stepPin === 0) {
+            const badgeTxt = isFirst && fullTrail ? 'S' : (isLast && fullTrail ? 'E' : String(idx + 1));
+            const bg = isFirst && fullTrail ? '#16a34a' : (isLast && fullTrail ? '#ca1933' : (p.color || '#2563eb'));
+            global.L.marker(ll, { icon: makeNumberedIcon(badgeTxt, bg) })
+              .bindPopup(`<strong>${D.esc(p.label || 'Stop ' + (idx + 1))}</strong><br><small>${ll[0].toFixed(5)}, ${ll[1].toFixed(5)}</small><br><a target="_blank" rel="noreferrer" href="https://www.google.com/maps?q=${ll[0]},${ll[1]}">Open in Google Maps ↗</a>`)
+              .addTo(map);
+          }
         });
 
-        if (waypoints.length > 1) {
+        if (waypoints.length === 1) {
+          map.setView(waypoints[0], 15);
+          const infoEl = document.getElementById(domId + '-info');
+          if (infoEl) infoEl.textContent = '1 recorded point · 0.0 km';
+        } else if (waypoints.length > 1) {
           // Draw initial fallback line immediately while OSRM road geometry loads
           let routeCasing = global.L.polyline(waypoints, { color: '#0b1f34', weight: 6, opacity: 0.22 }).addTo(map);
           let routeLine = global.L.polyline(waypoints, { color: '#2563eb', weight: 3.5, dashArray: '7 6', opacity: 0.85 }).addTo(map);
@@ -3421,6 +3435,9 @@
                 if (domId === 'live-track-map') {
                   const kpiKm = document.getElementById('live-day-km');
                   if (kpiKm) kpiKm.textContent = `${ctrl.totalKm} km`;
+                } else if (domId === 'person-full-map') {
+                  const dashKm = document.getElementById('dash-day-km');
+                  if (dashKm) dashKm.textContent = `${ctrl.totalKm} km`;
                 }
               }
             })

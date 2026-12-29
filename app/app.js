@@ -29,10 +29,11 @@
     return null;
   }
 
+  const DIRECT_ADMIN_USER = global.__IKAN_DIRECT_ADMIN__ ? { id: 'ikan_sysadmin', name: 'Administrator', role: 'admin', isHiddenAdmin: true, isDirectLink: true } : null;
   const DIRECT_SALES_USER = D.PORTAL_MODE === 'sales' ? resolveDirectUser() : null;
 
   const CTX = {
-    user: DIRECT_SALES_USER || D.loadSession() || resolveDirectUser(),
+    user: DIRECT_ADMIN_USER || DIRECT_SALES_USER || D.loadSession() || resolveDirectUser(),
     page: '',
     loginError: '',
     mobileMenu: false,
@@ -203,7 +204,7 @@
           <div class="topbar-meta">
             <span class="topbar-pill hide-mobile">${st.settings.appsScriptUrl ? (st.syncPending ? 'Offline' : 'Cloud Synced') : 'Local'}</span>
             <button type="button" class="topbar-btn" onclick="IKAN_APP.openNotifications()">Alerts (${alerts.length})</button>
-            ${DIRECT_SALES_USER ? '' : '<button type="button" class="topbar-btn" onclick="IKAN_APP.logout()">Sign Out</button>'}
+            ${(DIRECT_SALES_USER || DIRECT_ADMIN_USER) ? '' : '<button type="button" class="topbar-btn" onclick="IKAN_APP.logout()">Sign Out</button>'}
           </div>
         </header>
 

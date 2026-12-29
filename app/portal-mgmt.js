@@ -1316,8 +1316,9 @@
             </select>
           </div>
           <div class="field">
-            <label>Export</label>
+            <label>Export${ctx.user.role === 'admin' ? ' &amp; Admin' : ''}</label>
             <div class="row" style="gap:6px">
+              ${ctx.user.role === 'admin' ? `<button type="button" class="btn-sm btn-green" onclick="IKAN_MGMT.openEditVisitModal('')">+ Add Visit</button>` : ''}
               <button type="button" class="btn-sm" onclick="IKAN_MGMT.exportVisitsCsv()">CSV</button>
               <button type="button" class="btn-sm" onclick="IKAN_MGMT.exportVisitsExcel()">Excel</button>
               <button type="button" class="btn-sm btn-primary" onclick="window.print()">PDF</button>
@@ -2869,14 +2870,20 @@
   function openEditVisitModal(recordId) {
     if (global.IKAN_APP.getUser().role !== 'admin') return;
     const st = D.getState();
-    const v = st.visits.find(x => x.recordId === recordId);
+    const isNew = !recordId;
+    const v = isNew ? {
+      recordId: '', date: D.todayIso(), salespersonId: D.getActiveEmployees()[0].id,
+      companyName: '', companyType: '', personName: '', designation: '',
+      contactNumber: '', emailId: '', latitude: '', longitude: '',
+      meetingType: 'Existing Customer Meeting', description: '', attachmentNote: '', remarks: ''
+    } : st.visits.find(x => x.recordId === recordId);
     if (!v) return;
-    S.openModal(`Edit Visit Report · ${v.companyName}`, `
+    S.openModal(isNew ? 'Add Visit Report (On Behalf of Salesperson)' : `Edit Visit Report · ${v.companyName}`, `
       <form onsubmit="IKAN_MGMT.saveEditedVisit(event,'${D.esc(v.recordId)}')">
         <div class="grid-2">
-          <div class="field"><label>Date *</label><input type="date" name="date" required value="${D.esc(v.date)}"></div>
-          <div class="field"><label>Salesperson *</label><select name="salespersonId">${D.getAllEmployees().map(e => `<option value="${e.id}" ${e.id === v.salespersonId ? 'selected' : ''}>${D.esc(e.name)}</option>`).join('')}</select></div>
-          <div class="field"><label>Company Name *</label><input name="companyName" required value="${D.esc(v.companyName)}"></div>
+          <div class="field"><label>Date</label><input type="date" name="date" value="${D.esc(v.date)}"></div>
+          <div class="field"><label>Salesperson</label><select name="salespersonId">${D.getAllEmployees().map(e => `<option value="${e.id}" ${e.id === v.salespersonId ? 'selected' : ''}>${D.esc(e.name)}</option>`).join('')}</select></div>
+          <div class="field"><label>Company Name</label><input name="companyName" placeholder="Company name" value="${D.esc(v.companyName)}"></div>
           <div class="field"><label>Company Type</label><input name="companyType" value="${D.esc(v.companyType || '')}"></div>
           <div class="field"><label>Contact Person</label><input name="personName" value="${D.esc(v.personName || '')}"></div>
           <div class="field"><label>Designation</label><input name="designation" value="${D.esc(v.designation || '')}"></div>
@@ -2886,9 +2893,10 @@
           <div class="field"><label>GPS Longitude</label><input name="longitude" value="${D.esc(v.longitude || '')}" placeholder="e.g., 55.226544"></div>
           <div class="field span-2"><label>Meeting Type</label><input name="meetingType" value="${D.esc(v.meetingType || '')}"></div>
         </div>
-        <div class="field"><label>Description *</label><textarea name="description" required>${D.esc(v.description || '')}</textarea></div>
+        <div class="field"><label>Description</label><textarea name="description">${D.esc(v.description || '')}</textarea></div>
+        <div class="field"><label>Attachment Description</label><input name="attachmentNote" value="${D.esc(v.attachmentNote || '')}" placeholder="Optional note about attachment"></div>
         <div class="field"><label>Remarks</label><textarea name="remarks" style="min-height:55px">${D.esc(v.remarks || '')}</textarea></div>
-        <button type="submit" class="btn-primary">Save Visit Changes</button>
+        <button type="submit" class="btn-primary">${isNew ? 'Add Visit Report' : 'Save Visit Changes'}</button>
       </form>
     `);
   }
@@ -2896,29 +2904,40 @@
   function saveEditedVisit(e, recordId) {
     e.preventDefault();
     if (global.IKAN_APP.getUser().role !== 'admin') return;
-    const v = D.getState().visits.find(x => x.recordId === recordId);
-    if (!v) return;
+    const st = D.getState();
     const fd = Object.fromEntries(new FormData(e.target).entries());
-    const emp = D.getAllEmployees().find(x => x.id === fd.salespersonId);
-    v.date = fd.date;
+    const emp = D.getAllEmployees().find(x => x.id === fd.salespersonId) || D.getActiveEmployees()[0];
+    const isNew = !recordId;
+    let v = isNew ? null : st.visits.find(x => x.recordId === recordId);
+    if (isNew) {
+      v = {
+        recordId: D.uid('visit'), id: st.visits.length,
+        salespersonId: emp.id, salespersonName: emp.name, archivedEmployee: Boolean(emp.archived),
+        countryCode: '+971', attachment: null, timestamp: new Date().toISOString()
+      };
+      st.visits.unshift(v);
+    }
+    if (!v) return;
+    v.date = fd.date || D.todayIso();
     if (emp) { v.salespersonId = emp.id; v.salespersonName = emp.name; v.archivedEmployee = Boolean(emp.archived); }
-    v.companyName = fd.companyName.trim();
-    v.companyType = fd.companyType.trim();
-    v.personName = fd.personName.trim();
-    v.designation = fd.designation.trim();
-    v.contactNumber = fd.contactNumber.trim();
-    v.emailId = fd.emailId.trim();
-    v.meetingType = fd.meetingType.trim();
+    v.companyName = (fd.companyName || '').trim() || 'General Visit';
+    v.companyType = (fd.companyType || '').trim();
+    v.personName = (fd.personName || '').trim();
+    v.designation = (fd.designation || '').trim();
+    v.contactNumber = (fd.contactNumber || '').trim();
+    v.emailId = (fd.emailId || '').trim();
+    v.meetingType = (fd.meetingType || '').trim() || 'Existing Customer Meeting';
     v.channel = D.classifyChannel(v.meetingType);
     v.latitude = (fd.latitude || '').trim();
     v.longitude = (fd.longitude || '').trim();
     v.googleMapsLink = (v.latitude && v.longitude) ? `https://www.google.com/maps?q=${v.latitude},${v.longitude}` : '';
-    v.description = fd.description.trim();
-    v.remarks = fd.remarks.trim();
+    v.description = (fd.description || '').trim();
+    v.attachmentNote = (fd.attachmentNote || '').trim();
+    v.remarks = (fd.remarks || '').trim();
     D.upsertCustomerFromVisit(v);
-    D.saveState(`Edited visit report: ${v.companyName} (${v.date})`, 'admin');
+    D.saveState(`${isNew ? 'Added' : 'Edited'} visit report: ${v.companyName} (${v.date})`, 'admin');
     document.getElementById('ikan-modal').close();
-    S.toast('Visit report updated.');
+    S.toast(isNew ? 'Visit report added.' : 'Visit report updated.');
     global.IKAN_APP.render();
   }
 

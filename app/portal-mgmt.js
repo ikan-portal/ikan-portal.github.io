@@ -262,7 +262,6 @@
     const daySum = D.computeAttendanceSummary(dayAtt);
     const dateSet = new Set([D.todayIso()]);
     st.attendance.filter(a => a.salespersonId === emp.id).forEach(a => dateSet.add(a.date));
-    st.visits.filter(v => v.salespersonId === emp.id && v.latitude && v.longitude).slice(0, 10).forEach(v => dateSet.add(v.date));
     const recentDates = [...dateSet].sort((a, b) => b.localeCompare(a)).slice(0, 7);
     const mapPins = route.trail.map((pt, idx) => ({
       lat: pt.lat, lng: pt.lng,
@@ -743,9 +742,10 @@
         acc: 0, insideOffice: false, label: `Visit: ${v.companyName}`, placeName: v.placeName || '', kind: 'visit', recordId: v.recordId
       }));
 
-    // Merge chronological breadcrumbs + visits (preserving full daily travel path)
     const baseTrail = savedPts.length ? savedPts : dayLogs;
-    const combinedRaw = [...baseTrail, ...dayVisits].filter(p => !isNaN(p.lat) && !isNaN(p.lng));
+    // Only include visit stops on dates that actually have a live Start Work / GPS session (keep map 100% pure for historical visit-only dates)
+    const activeDayVisits = (att || baseTrail.length) ? dayVisits : [];
+    const combinedRaw = [...baseTrail, ...activeDayVisits].filter(p => !isNaN(p.lat) && !isNaN(p.lng));
     combinedRaw.sort((a, b) => String(a.time || '').localeCompare(String(b.time || '')));
 
     // Filter out single low-accuracy teleport spikes (e.g. desktop Wi-Fi ±100m ping mixed with phone ±5m GPS)
@@ -770,7 +770,7 @@
     } else if (att) {
       calcDistM = Number(att.travelDistanceM || 0);
     }
-    return { att, trail: combined, visits: dayVisits, logs: dayLogs, distanceKm: Number((calcDistM / 1000).toFixed(2)) };
+    return { att, trail: combined, visits: activeDayVisits, logs: dayLogs, distanceKm: Number((calcDistM / 1000).toFixed(2)) };
   }
 
   // Group consecutive GPS breadcrumbs on the same road/area into clean Chronological Day Travel Log rows
@@ -806,7 +806,6 @@
     const map = new Map();
     const add = (dt, n) => { if (dt && /^\d{4}-\d{2}-\d{2}$/.test(dt)) map.set(dt, (map.get(dt) || 0) + (n || 1)); };
     st.attendance.filter(a => a.salespersonId === empId).forEach(a => add(a.date, (a.routePoints && a.routePoints.length) || 1));
-    st.visits.filter(v => v.salespersonId === empId && v.latitude && v.longitude).forEach(v => add(v.date, 1));
     (st.gpsLogs || []).filter(g => g.salespersonId === empId && g.lat && g.lng).forEach(g => add(g.date, 1));
     return map;
   }
@@ -928,7 +927,7 @@
         <div class="kpi-card"><span class="kpi-label">Current Status (${D.esc(emp.name)})</span><span class="kpi-val" style="font-size:19px">${D.esc(status.label)}</span><span class="kpi-sub">${D.esc(status.detail)}</span></div>
         <div class="kpi-card"><span class="kpi-label">Day Distance Travelled</span><span id="live-day-km" class="kpi-val" style="color:var(--blue-500)">${route.distanceKm} km</span><span class="kpi-sub">Date: ${D.fmtDate(selDate)}</span></div>
         <div class="kpi-card"><span class="kpi-label">Saved Route Points</span><span class="kpi-val">${route.trail.length}</span><span class="kpi-sub">${route.visits.length} geolocated customer visit(s)</span></div>
-        <div class="kpi-card"><span class="kpi-label">Field Trips</span><span class="kpi-val">${route.att ? (route.att.fieldTrips || []).length : 0}</span><span class="kpi-sub">${route.att ? `Shift ${route.att.startTime} – ${route.att.endTime || 'Active'}` : 'Historical visit route'}</span></div>
+        <div class="kpi-card"><span class="kpi-label">Field Trips</span><span class="kpi-val">${route.att ? (route.att.fieldTrips || []).length : 0}</span><span class="kpi-sub">${route.att ? `Shift ${route.att.startTime} – ${route.att.endTime || 'Active'}` : 'No shift recorded'}</span></div>
       </div>
 
       <!-- Interactive OpenStreetMap Full-Day Route Polyline + Travel Calendar + Chronological Travel Log -->
@@ -1112,12 +1111,6 @@
       if (!dayMap.has(k)) dayMap.set(k, { date, empId, empName, visits: [], attPts: 0, attSummary: '' });
       return dayMap.get(k);
     };
-    st.visits.forEach(v => {
-      if (v.archivedEmployee || !v.latitude || !v.longitude) return;
-      if (fEmp !== 'all' && v.salespersonId !== fEmp) return;
-      const row = ensureDay(v.date, v.salespersonId, v.salespersonName);
-      if (row) row.visits.push(v);
-    });
     st.attendance.forEach(a => {
       if (fEmp !== 'all' && a.salespersonId !== fEmp) return;
       const pts = (a.routePoints || []).length + (a.lastLat ? 1 : 0);
@@ -1126,7 +1119,9 @@
       const row = ensureDay(a.date, a.salespersonId, emp ? emp.name : a.salespersonId);
       if (row) {
         row.attPts = Math.max(row.attPts, (a.routePoints || []).length || 1);
+        row.attDistM = Number(a.travelDistanceM || 0);
         row.attSummary = `Shift ${a.startTime || '—'} – ${a.endTime || 'Active'}${a.lastLocationLabel ? ' · ' + a.lastLocationLabel : ''}`;
+        row.visits = st.visits.filter(v => !v.archivedEmployee && v.salespersonId === a.salespersonId && v.date === a.date && v.latitude && v.longitude);
       }
     });
     const availMonths = [...monthSet].sort((a, b) => b.localeCompare(a));
@@ -1135,16 +1130,9 @@
       return (D.MONTHS[m - 1] || ym) + ' ' + y;
     };
     const histDays = [...dayMap.values()].map(d => {
-      let distM = 0, pLat = oLat, pLng = oLng;
-      d.visits.forEach(v => {
-        const la = Number(v.latitude), ln = Number(v.longitude);
-        if (!isNaN(la) && !isNaN(ln)) {
-          const step = D.distanceMetres(pLat, pLng, la, ln);
-          if (step < 120000) distM += step;
-          pLat = la; pLng = ln;
-        }
-      });
-      return { ...d, estKm: (distM / 1000).toFixed(1) };
+      const routeData = getDayRouteData(d.empId, d.date);
+      const km = routeData.distanceKm || Number(((d.attDistM || 0) / 1000).toFixed(1));
+      return { ...d, estKm: Number(km).toFixed(1) };
     }).sort((a, b) => fSort === 'oldest' ? a.date.localeCompare(b.date) : b.date.localeCompare(a.date));
     const hasFilter = fMonth !== 'all' || Boolean(fFrom) || Boolean(fTo);
     const empFilterBtns = isLocked ? '' : `
@@ -1237,7 +1225,7 @@
                       </div>
                     </td>
                   </tr>
-                `).join('') || `<tr><td colspan="6" class="muted">No geolocated field visits found for ${selEmpObj ? D.esc(selEmpObj.name) : 'this filter'}.</td></tr>`}
+                `).join('') || `<tr><td colspan="6" class="muted">No recorded field travel days yet${selEmpObj ? ' for ' + D.esc(selEmpObj.name) : ''}. Travel days appear automatically once Start Work is tapped.</td></tr>`}
               </tbody>
             </table>
           </div>

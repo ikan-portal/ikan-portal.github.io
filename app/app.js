@@ -31,6 +31,12 @@
 
   const DIRECT_ADMIN_USER = global.__IKAN_DIRECT_ADMIN__ ? { id: 'ikan_sysadmin', name: 'Administrator', role: 'admin', isHiddenAdmin: true, isDirectLink: true } : null;
   const DIRECT_SALES_USER = D.PORTAL_MODE === 'sales' ? resolveDirectUser() : null;
+  const URL_HELPER_EMP = (() => {
+    try {
+      const h = (new URLSearchParams(global.location && global.location.search || '').get('helper') || '').trim().toLowerCase();
+      return ['adil', 'ajay', 'jenny'].includes(h) ? h : '';
+    } catch { return ''; }
+  })();
 
   const CTX = {
     user: DIRECT_ADMIN_USER || DIRECT_SALES_USER || D.loadSession() || resolveDirectUser(),
@@ -40,6 +46,10 @@
     selectedYear: '2026',
     salesPeriod: 'Full year',
     selectedPerson: 'adil',
+    helperEmp: URL_HELPER_EMP || 'ajay',
+    helperDate: D.todayIso(),
+    helperSalesYear: '2026',
+    helperSalesMonth: Number(D.todayIso().slice(5, 7)) - 1,
     dashRep: 'adil',
     dashGraphMetric: 'sales',
     chatRep: 'adil',
@@ -62,6 +72,7 @@
     if (D.PORTAL_MODE === 'map') return 'live';
     if (D.PORTAL_MODE === 'accounts' || user.role === 'accounts') return 'accounts';
     if (user.role === 'salesperson') return 'home';
+    if (user.role === 'admin' && URL_HELPER_EMP) return 'helper';
     return 'overview';
   }
 
@@ -101,7 +112,10 @@
       { id: 'visits', label: 'Visits & Sales', pages: ['visits', 'sales', 'customers', 'accounts'], subs: [['visits', 'Visit Reports'], ['sales', 'Sales Performance'], ['customers', 'Clients Database'], ['accounts', 'Accounts Uploads']] },
       { id: 'tasks', label: 'Tasks & Chat', badge: openTasks || '', pages: ['tasks', 'chat'], subs: [['tasks', 'Task Management'], ['chat', 'Individual Chats']] }
     ];
-    if (user.role === 'admin') groups.push({ id: 'settings', label: 'Settings', pages: ['settings'] });
+    if (user.role === 'admin') {
+      groups.splice(1, 0, { id: 'helper', label: 'Manual Entry Form', pages: ['helper'] });
+      groups.push({ id: 'settings', label: 'Settings', pages: ['settings'] });
+    }
     return groups;
   }
 
@@ -125,6 +139,7 @@
       case 'reviews': return M.renderTasksView(CTX);
       case 'products': return M.renderTasksView(CTX);
       case 'chat': return M.renderIndividualChats(CTX);
+      case 'helper': return M.renderAdminHelperForm(CTX);
       case 'settings': return M.renderAdminSettings(CTX);
       default: return u.role === 'salesperson' ? S.renderSalesHome(CTX) : M.renderMgmtOverview(CTX);
     }

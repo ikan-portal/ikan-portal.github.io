@@ -56,6 +56,26 @@
     return cell && cell.v !== undefined && cell.v !== null ? String(cell.v).trim() : '';
   }
 
+  function cellFormula(ws, r, c) {
+    const addr = global.XLSX.utils.encode_cell({ r, c });
+    const cell = ws[addr];
+    return cell && cell.f ? '=' + String(cell.f).trim() : '';
+  }
+
+  function cellError(ws, r, c) {
+    const addr = global.XLSX.utils.encode_cell({ r, c });
+    const cell = ws[addr];
+    if (!cell) return '';
+    if (cell.t === 'e') return cell.w || String(cell.v || '#ERROR!');
+    const s = cell.v !== undefined && cell.v !== null ? String(cell.v).trim() : '';
+    if (/^#(REF|DIV\/0|VALUE|NAME\?|N\/A|NUM|NULL)!?$/i.test(s)) return s;
+    return '';
+  }
+
+  function cellAddr(r, c) {
+    return global.XLSX.utils.encode_cell({ r, c });
+  }
+
   function parseWorkbookBuffer(arrayBuffer, filename, reportDateIso) {
     if (!global.XLSX) throw new Error('Excel parser library (SheetJS) is not loaded.');
     const u8 = new Uint8Array(arrayBuffer);
@@ -69,6 +89,7 @@
     const parsedSheets = [];
     const unmatchedSheets = [];
     const globalWarnings = [];
+    const formulaIssues = [];
     const yearsDetected = new Set();
     const monthsDetected = new Set();
 
@@ -82,7 +103,29 @@
       }
 
       const ref = ws['!ref'] ? global.XLSX.utils.decode_range(ws['!ref']) : { s: { r: 0, c: 0 }, e: { r: 0, c: 0 } };
+      // 0. Scan every cell in this worksheet for Excel formula errors (#REF!, #DIV/0!, #VALUE!, #NAME?, #N/A, #NUM!)
+      for (let r = ref.s.r; r <= ref.e.r; r++) {
+        for (let c = ref.s.c; c <= ref.e.c; c++) {
+          const errTxt = cellError(ws, r, c);
+          if (errTxt) {
+            const addr = cellAddr(r, c);
+            const f = cellFormula(ws, r, c);
+            formulaIssues.push({
+              severity: 'error',
+              employee: emp.name,
+              sheet: sheetName,
+              year: '',
+              cell: addr,
+              formula: f,
+              type: 'Excel Formula Error',
+              detail: `Cell ${addr} returned ${errTxt}${f ? ' (' + f + ')' : ''}.`
+            });
+          }
+        }
+      }
+
       const byYear = {};
+      const yearAudit = {};
       let curYear = null;
       let curQuarter = null;
       let qOffset = 0;
@@ -99,6 +142,7 @@
           qOffset = 0;
           yearsDetected.add(curYear);
           if (!byYear[curYear]) byYear[curYear] = D.createEmptySalesRec();
+          if (!yearAudit[curYear]) yearAudit[curYear] = { totalRow: null, quarters: {} };
           continue;
         }
 
@@ -116,7 +160,15 @@
           const totTargetE = cellNum(ws, r, 4);
           const totTargetD = cellNum(ws, r, 3);
           const totTarget = totTargetE !== null ? totTargetE : totTargetD;
+          const targetCol = totTargetE !== null ? 4 : 3;
           if (totTarget !== null && totTarget > 0) byYear[curYear].annualTarget = totTarget;
+          yearAudit[curYear].totalRow = {
+            r,
+            actualC: cellNum(ws, r, 2), actualFormula: cellFormula(ws, r, 2),
+            targetVal: totTarget, targetAddr: cellAddr(r, targetCol), targetFormula: cellFormula(ws, r, targetCol),
+            remG: cellNum(ws, r, 6), remFormula: cellFormula(ws, r, 6),
+            achH: cellNum(ws, r, 7), achFormula: cellFormula(ws, r, 7)
+          };
           curQuarter = null;
           continue;
         }
@@ -134,9 +186,18 @@
           }
 
           if (mIdx !== null && mIdx >= 0 && mIdx <= 11) {
-            // First row of the quarter holds the merged Quarterly Target in Col E (index 4)
+            // First row of the quarter holds the merged Quarterly Target (Col E), Actual (Col F), Remaining (Col G), Achievement (Col H)
             if (qOffset === 0) {
               const qTarget = cellNum(ws, r, 4);
+              const rawE = cellStr(ws, r, 4);
+              if (qTarget === null && rawE && rawE !== '-' && !cellError(ws, r, 4)) {
+                formulaIssues.push({
+                  severity: 'warn', employee: emp.name, sheet: sheetName, year: curYear,
+                  cell: cellAddr(r, 4), formula: cellFormula(ws, r, 4),
+                  type: 'Invalid Target Value',
+                  detail: `Q${curQuarter} target cell ${cellAddr(r, 4)} has non-numeric text "${rawE}".`
+                });
+              }
               if (qTarget !== null && qTarget > 0) {
                 rec.quarterlyTargets[curQuarter - 1] = qTarget;
                 const mTarget = Number((qTarget / 3).toFixed(2));
@@ -145,9 +206,25 @@
                 rec.monthlyTargets[qBase + 1] = mTarget;
                 rec.monthlyTargets[qBase + 2] = mTarget;
               }
+              yearAudit[curYear].quarters[curQuarter] = {
+                r,
+                qTarget,
+                qActualF: cellNum(ws, r, 5), qActualFormula: cellFormula(ws, r, 5),
+                qRemG: cellNum(ws, r, 6), qRemFormula: cellFormula(ws, r, 6),
+                qAchH: cellNum(ws, r, 7), qAchFormula: cellFormula(ws, r, 7)
+              };
             }
 
             const saleVal = cellNum(ws, r, 2);
+            const rawC = cellStr(ws, r, 2);
+            if (saleVal === null && rawC && rawC !== '-' && !cellError(ws, r, 2)) {
+              formulaIssues.push({
+                severity: 'warn', employee: emp.name, sheet: sheetName, year: curYear,
+                cell: cellAddr(r, 2), formula: cellFormula(ws, r, 2),
+                type: 'Invalid Sales Value',
+                detail: `${D.MONTHS[mIdx]} ${curYear} cell ${cellAddr(r, 2)} contains non-numeric text "${rawC}" (ignored by Excel SUM).`
+              });
+            }
             if (saleVal !== null) {
               rec.monthlyActuals[mIdx] = Number(saleVal.toFixed(2));
               monthsDetected.add(`${D.MONTHS[mIdx]} ${curYear}`);
@@ -157,17 +234,113 @@
         }
       }
 
-      // Cross-validate targets & discrepancies per year (Section 32)
+      // Cross-validate targets, totals, quarterly formulas & achievement % per year (Section 32)
       Object.keys(byYear).forEach(yr => {
         const rec = byYear[yr];
+        const aud = yearAudit[yr] || { totalRow: null, quarters: {} };
         const qVals = rec.quarterlyTargets.filter(v => v !== null);
         const qSum = qVals.reduce((s, v) => s + v, 0);
+        const monthlySum = rec.monthlyActuals.reduce((s, v) => s + (v !== null ? v : 0), 0);
+        const hasAnyActual = rec.monthlyActuals.some(v => v !== null);
+
+        // Check 1: Sum of Quarterly Targets vs Workbook Annual Target
         if (rec.annualTarget !== null && qVals.length > 0 && Math.abs(rec.annualTarget - qSum) > 5) {
+          const tAddr = aud.totalRow ? aud.totalRow.targetAddr : 'Total Target';
+          const tForm = aud.totalRow ? aud.totalRow.targetFormula : '';
           const msg = `${emp.name} (${yr}): Sum of quarterly targets (AED ${D.fmtNum(qSum)}) differs from workbook Annual Target (AED ${D.fmtNum(rec.annualTarget)}). Both preserved for confirmation.`;
           rec.warnings.push(msg);
           globalWarnings.push(msg);
+          formulaIssues.push({
+            severity: 'warn', employee: emp.name, sheet: sheetName, year: yr,
+            cell: tAddr, formula: tForm,
+            type: 'Annual Target Mismatch',
+            detail: `Excel ${tAddr} shows AED ${D.fmtNum(rec.annualTarget)}, but Q1–Q4 targets add up to AED ${D.fmtNum(qSum)} (diff: AED ${D.fmtNum(Math.abs(rec.annualTarget - qSum))}).`
+          });
         }
         if (rec.annualTarget === null && qSum > 0) rec.annualTarget = qSum;
+
+        // Check 2: Workbook Total Row Actual Sales vs Exact Sum of Jan-Dec Months
+        if (aud.totalRow && aud.totalRow.actualC !== null && hasAnyActual && Math.abs(aud.totalRow.actualC - monthlySum) > 1) {
+          const cAddr = cellAddr(aud.totalRow.r, 2);
+          formulaIssues.push({
+            severity: 'error', employee: emp.name, sheet: sheetName, year: yr,
+            cell: cAddr, formula: aud.totalRow.actualFormula,
+            type: 'Annual Total Formula Mismatch',
+            detail: `Excel Total ${cAddr} shows AED ${D.fmtNum(aud.totalRow.actualC)}, but all recorded months (${yr}) sum to AED ${D.fmtNum(monthlySum)} (missing/diff: AED ${D.fmtNum(Math.abs(monthlySum - aud.totalRow.actualC))}). Portal uses exact monthly sum.`
+          });
+        }
+
+        // Check 3: Annual Total Remaining (Col G) & Achievement % (Col H)
+        if (aud.totalRow && aud.totalRow.actualC !== null && aud.totalRow.targetVal) {
+          const expRem = aud.totalRow.targetVal - aud.totalRow.actualC;
+          if (aud.totalRow.remG !== null && Math.abs(aud.totalRow.remG - expRem) > 2) {
+            const gAddr = cellAddr(aud.totalRow.r, 6);
+            formulaIssues.push({
+              severity: 'warn', employee: emp.name, sheet: sheetName, year: yr,
+              cell: gAddr, formula: aud.totalRow.remFormula,
+              type: 'Remaining Target Mismatch',
+              detail: `Excel ${gAddr} shows AED ${D.fmtNum(aud.totalRow.remG)}, expected Target − Actual = AED ${D.fmtNum(expRem)}.`
+            });
+          }
+          if (aud.totalRow.achH !== null) {
+            const expRatio = aud.totalRow.actualC / aud.totalRow.targetVal;
+            const excelPct = aud.totalRow.achH <= 5 ? aud.totalRow.achH * 100 : aud.totalRow.achH;
+            const expPct = expRatio * 100;
+            if (Math.abs(excelPct - expPct) > 0.6) {
+              const hAddr = cellAddr(aud.totalRow.r, 7);
+              formulaIssues.push({
+                severity: 'warn', employee: emp.name, sheet: sheetName, year: yr,
+                cell: hAddr, formula: aud.totalRow.achFormula,
+                type: 'Achievement % Mismatch',
+                detail: `Excel ${hAddr} shows ${excelPct.toFixed(1)}%, expected ${expPct.toFixed(1)}%.`
+              });
+            }
+          }
+        }
+
+        // Check 4: Each Quarter's Actual (Col F), Remaining (Col G) & Achievement % (Col H)
+        [1, 2, 3, 4].forEach(q => {
+          const qa = aud.quarters[q];
+          if (!qa) return;
+          const qBase = (q - 1) * 3;
+          const qMonths = [rec.monthlyActuals[qBase], rec.monthlyActuals[qBase + 1], rec.monthlyActuals[qBase + 2]];
+          const qHas = qMonths.some(v => v !== null);
+          const qActualSum = qMonths.reduce((s, v) => s + (v !== null ? v : 0), 0);
+          if (qa.qActualF !== null && qHas && Math.abs(qa.qActualF - qActualSum) > 1) {
+            const fAddr = cellAddr(qa.r, 5);
+            formulaIssues.push({
+              severity: 'error', employee: emp.name, sheet: sheetName, year: yr,
+              cell: fAddr, formula: qa.qActualFormula,
+              type: `Q${q} Actual Sum Mismatch`,
+              detail: `Excel ${fAddr} shows AED ${D.fmtNum(qa.qActualF)}, but Q${q} months add up to AED ${D.fmtNum(qActualSum)} (diff: AED ${D.fmtNum(Math.abs(qa.qActualF - qActualSum))}).`
+            });
+          }
+          if (qa.qTarget && qa.qActualF !== null && qa.qRemG !== null) {
+            const expQRem = qa.qTarget - qa.qActualF;
+            if (Math.abs(qa.qRemG - expQRem) > 2) {
+              const gAddr = cellAddr(qa.r, 6);
+              formulaIssues.push({
+                severity: 'warn', employee: emp.name, sheet: sheetName, year: yr,
+                cell: gAddr, formula: qa.qRemFormula,
+                type: `Q${q} Remaining Mismatch`,
+                detail: `Excel ${gAddr} shows AED ${D.fmtNum(qa.qRemG)}, expected Q${q} Target − Actual = AED ${D.fmtNum(expQRem)}.`
+              });
+            }
+          }
+          if (qa.qTarget && qa.qActualF !== null && qa.qAchH !== null) {
+            const excelPct = qa.qAchH <= 5 ? qa.qAchH * 100 : qa.qAchH;
+            const expPct = (qa.qActualF / qa.qTarget) * 100;
+            if (Math.abs(excelPct - expPct) > 0.6) {
+              const hAddr = cellAddr(qa.r, 7);
+              formulaIssues.push({
+                severity: 'warn', employee: emp.name, sheet: sheetName, year: yr,
+                cell: hAddr, formula: qa.qAchFormula,
+                type: `Q${q} Achievement % Mismatch`,
+                detail: `Excel ${hAddr} shows ${excelPct.toFixed(1)}%, expected ${expPct.toFixed(1)}%.`
+              });
+            }
+          }
+        });
       });
 
       parsedSheets.push({ sheetName, employee: emp, byYear });
@@ -246,6 +419,7 @@
       isOlderSnapshot,
       counts: { newCount, revisedCount, unchangedCount, missingCount },
       warnings: globalWarnings,
+      formulaIssues,
       employeeSummaries,
       changes,
       parsedSheets

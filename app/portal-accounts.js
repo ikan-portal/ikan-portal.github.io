@@ -144,6 +144,35 @@
           <div class="kpi-card"><span class="kpi-label">Missing (Not Entered)</span><span class="kpi-val">${p.counts.missingCount}</span></div>
         </div>
 
+        ${p.formulaIssues && p.formulaIssues.length ? `
+          <div class="mb-16" style="background:#fff5f5;border:1.5px solid #fca5a5;color:#7f1d1d;padding:13px 15px;border-radius:11px;font-size:13px">
+            <div class="between mb-8">
+              <strong>⚠ Excel Formula &amp; Calculation Check — ${p.formulaIssues.length} Mismatch / Issue(s) Found in Your Excel File</strong>
+              <span class="badge badge-red">Review Before Submitting</span>
+            </div>
+            <small style="display:block;color:#991b1b;margin-bottom:10px">We checked every formula, total row, quarterly sum, target, and achievement % inside your Excel workbook. The portal uses the exact monthly figures so your dashboard stays accurate, and highlights any Excel formula errors below so Accounts can fix them:</small>
+            <div class="table-wrap" style="background:#fff">
+              <table>
+                <thead><tr><th>Employee / Sheet</th><th>Cell &amp; Formula</th><th>Issue Type</th><th>Calculation Details</th></tr></thead>
+                <tbody>
+                  ${p.formulaIssues.map(fi => `
+                    <tr>
+                      <td style="white-space:nowrap"><strong>${D.esc(fi.employee)}</strong>${fi.year ? ` (${D.esc(fi.year)})` : ''}<small style="display:block">${D.esc(fi.sheet)}</small></td>
+                      <td style="white-space:nowrap"><code>${D.esc(fi.cell)}</code>${fi.formula ? `<small style="display:block;font-family:monospace;color:var(--muted)">${D.esc(fi.formula)}</small>` : ''}</td>
+                      <td style="white-space:nowrap"><span class="badge ${fi.severity === 'error' ? 'badge-red' : 'badge-amber'}">${D.esc(fi.type)}</span></td>
+                      <td>${D.esc(fi.detail)}</td>
+                    </tr>
+                  `).join('')}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        ` : `
+          <div class="mb-16" style="background:var(--green-100);border:1px solid #86efac;color:var(--green-700);padding:10px 14px;border-radius:10px;font-size:13px;font-weight:600">
+            ✅ Excel Formula &amp; Calculation Check Passed — Zero formula errors or calculation mismatches found across all sheets.
+          </div>
+        `}
+
         ${p.warnings.length ? `
           <div class="mb-16" style="background:var(--amber-100);border:1px solid #fcd34d;color:var(--amber-700);padding:12px 14px;border-radius:10px;font-size:13px">
             <strong style="display:block;margin-bottom:5px">Validation Warnings (${p.warnings.length}) — Existing figures preserved cleanly until you confirm:</strong>

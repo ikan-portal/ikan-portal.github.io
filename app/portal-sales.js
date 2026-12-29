@@ -172,7 +172,10 @@
     return null;
   }
 
+  let GPS_RETRY_TIMER = null;
+
   function stopAutoGpsWatch() {
+    if (GPS_RETRY_TIMER) { clearTimeout(GPS_RETRY_TIMER); GPS_RETRY_TIMER = null; }
     if (GPS_WATCH_ID != null && navigator.geolocation) { navigator.geolocation.clearWatch(GPS_WATCH_ID); GPS_WATCH_ID = null; }
     const bg = getNativeBgPlugin();
     if (NATIVE_BG_WATCH_ID != null && bg) {
@@ -363,17 +366,76 @@
     if (GPS_WATCH_ID != null) return;
     let first = true;
     LAST_GPS_STATE = { status: 'active', note: 'Connecting GPS...' };
+    requestOneShotGps(true);
     GPS_WATCH_ID = navigator.geolocation.watchPosition(
       pos => { const f = first; first = false; processGpsFix(pos.coords, f); },
       err => {
-        LAST_GPS_STATE = {
-          status: err && err.code === 1 ? 'denied' : 'unavailable',
-          note: err && err.code === 1 ? 'GPS permission blocked — enable Location in browser settings' : 'GPS signal unavailable'
-        };
+        if (err && err.code === 1) {
+          LAST_GPS_STATE = { status: 'denied', note: 'GPS permission blocked — tap 🔒 in browser bar → Location → Allow' };
+          if (GPS_WATCH_ID != null) { navigator.geolocation.clearWatch(GPS_WATCH_ID); GPS_WATCH_ID = null; }
+        } else {
+          LAST_GPS_STATE = { status: 'unavailable', note: 'Waiting for GPS signal (retrying automatically)...' };
+          if (GPS_WATCH_ID != null) { navigator.geolocation.clearWatch(GPS_WATCH_ID); GPS_WATCH_ID = null; }
+          if (!GPS_RETRY_TIMER) {
+            GPS_RETRY_TIMER = setTimeout(() => { GPS_RETRY_TIMER = null; ensureAutoGps(); }, 15000);
+          }
+        }
         if (global.IKAN_APP) global.IKAN_APP.render();
       },
       { enableHighAccuracy: true, maximumAge: 5000, timeout: 15000 }
     );
+  }
+
+  function requestOneShotGps(isFirst) {
+    if (!navigator.geolocation) return;
+    navigator.geolocation.getCurrentPosition(
+      pos => processGpsFix(pos.coords, isFirst),
+      err => {
+        if (err && err.code === 1) {
+          LAST_GPS_STATE = { status: 'denied', note: 'GPS permission blocked — tap 🔒 in browser bar → Location → Allow' };
+          if (global.IKAN_APP) global.IKAN_APP.render();
+          return;
+        }
+        // Indoor fallback: lower-accuracy Wi-Fi / cell fix so indoor office check-ins never record 0 points
+        navigator.geolocation.getCurrentPosition(
+          pos2 => processGpsFix(pos2.coords, isFirst),
+          err2 => {
+            LAST_GPS_STATE = {
+              status: err2 && err2.code === 1 ? 'denied' : 'unavailable',
+              note: err2 && err2.code === 1 ? 'GPS permission blocked — tap 🔒 in browser bar → Location → Allow' : 'Waiting for phone GPS signal — turn ON phone Location'
+            };
+            if (global.IKAN_APP) global.IKAN_APP.render();
+          },
+          { enableHighAccuracy: false, maximumAge: 30000, timeout: 12000 }
+        );
+      },
+      { enableHighAccuracy: true, maximumAge: 5000, timeout: 10000 }
+    );
+  }
+
+  function retryGpsNow() {
+    if (!navigator.geolocation) return toast('This browser does not support GPS.', true);
+    if (GPS_RETRY_TIMER) { clearTimeout(GPS_RETRY_TIMER); GPS_RETRY_TIMER = null; }
+    if (GPS_WATCH_ID != null) { navigator.geolocation.clearWatch(GPS_WATCH_ID); GPS_WATCH_ID = null; }
+    LAST_GPS_STATE = { status: 'active', note: 'Requesting GPS location...' };
+    toast('Requesting GPS location — tap Allow if prompted.');
+    requestOneShotGps(true);
+    startAutoGpsWatch();
+    if (global.IKAN_APP) global.IKAN_APP.render();
+  }
+
+  // Auto-capture fresh GPS immediately whenever the salesperson unlocks phone / re-opens the tab
+  if (global.document && global.document.addEventListener) {
+    global.document.addEventListener('visibilitychange', () => {
+      if (global.document.visibilityState === 'visible') {
+        const u = global.IKAN_APP && global.IKAN_APP.getUser();
+        const att = u && u.role === 'salesperson' && D.getTodayAttendance(u.id);
+        if (att && !att.endTime) {
+          requestOneShotGps(!(att.routePoints && att.routePoints.length));
+          ensureAutoGps();
+        }
+      }
+    });
   }
 
   function ensureAutoGps() {
@@ -454,6 +516,20 @@
           `}
         </div>
       </div>
+
+      ${!D.isDemoMode() && att && !att.endTime && (LAST_GPS_STATE.status === 'denied' || LAST_GPS_STATE.status === 'unavailable' || !(att.routePoints && att.routePoints.length)) ? `
+        <div class="card mb-16" style="border:2px solid ${LAST_GPS_STATE.status === 'denied' ? 'var(--red-600)' : '#f59e0b'};background:${LAST_GPS_STATE.status === 'denied' ? '#fff5f5' : '#fffbeb'}">
+          <div class="between" style="gap:10px">
+            <div>
+              <strong style="color:${LAST_GPS_STATE.status === 'denied' ? '#991b1b' : '#92400e'};display:block;font-size:14px">${LAST_GPS_STATE.status === 'denied' ? '⚠ Location Permission Blocked on This Phone' : '📍 Waiting for Phone GPS Location'}</strong>
+              <small style="color:${LAST_GPS_STATE.status === 'denied' ? '#7f1d1d' : '#78350f'}">${LAST_GPS_STATE.status === 'denied'
+                ? 'Your route will not record until Location is allowed. Open in Chrome/Safari (not WhatsApp) → tap the 🔒 icon in the address bar → Permissions → Location → Allow, then tap Retry GPS.'
+                : 'Turn ON Location / GPS in your phone settings and tap Retry GPS below so your route records.'}</small>
+            </div>
+            <button type="button" class="btn-red btn-sm" style="white-space:nowrap" onclick="IKAN_SALES.retryGpsNow()">📍 Enable / Retry GPS</button>
+          </div>
+        </div>
+      ` : ''}
 
       ${stops.length ? `
         <div class="card mb-16" style="border-left:4px solid var(--blue-500);background:#f0f7ff">
@@ -1043,7 +1119,7 @@
   global.IKAN_SALES = {
     toast, openModal, avatarHtml, logoHtml, renderGeoMap, renderLogin,
     renderSalesHome, renderAddMeeting, renderSalesAttendance, renderLeaveView,
-    startWork, endWork, ensureAutoGps, stopAutoGpsWatch, getLiveGps: () => LAST_GPS_STATE,
+    startWork, endWork, ensureAutoGps, stopAutoGpsWatch, retryGpsNow, getLiveGps: () => LAST_GPS_STATE,
     setDraft, autofillFromCustomer, confirmStopIntoMeeting, addAnotherDraft, selectDraft, removeDraft, saveDraft, loadPendingDraft, submitCurrentMeeting, submitAllDrafts,
     previewLeaveDays, syncLeaveDateDropdowns, submitLeave, decideLeave
   };

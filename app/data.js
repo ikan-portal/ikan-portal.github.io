@@ -219,6 +219,8 @@
       channel: v.channel || classifyChannel(mType),
       description: (v.description || '').trim(),
       remarks: (v.remarks || '').trim(),
+      attachment: v.attachment || null,
+      attachmentNote: (v.attachmentNote || '').trim(),
       latitude: v.latitude || '',
       longitude: v.longitude || '',
       googleMapsLink: v.googleMapsLink || (v.latitude && v.longitude ? `https://www.google.com/maps?q=${v.latitude},${v.longitude}` : ''),
@@ -421,6 +423,7 @@
 
   function upsertCustomerFromVisit(visit) {
     if (!visit || !visit.companyName) return;
+    if (String(visit.companyName).trim().toLowerCase() === 'general visit') return;
     return upsertCustomerRecord({ ...visit, assignedTo: visit.salespersonId || '', countVisit: true });
   }
 
@@ -493,7 +496,9 @@
         const sig = [
           (d.visits || []).length, (d.attendance || []).length, (d.leaveRequests || []).length,
           (d.tasks || []).length, (d.accountsUploads || []).length, (d.quotations || []).length,
-          (d.customers || []).length, d.latestSalesUpdateDate || ''
+          (d.customers || []).length, (d.notifications || []).length,
+          Object.values(d.chats || {}).reduce((s, a) => s + (Array.isArray(a) ? a.length : 0), 0),
+          d.latestSalesUpdateDate || ''
         ].join('|');
         const changed = sig !== LAST_SIG;
         LAST_SIG = sig;

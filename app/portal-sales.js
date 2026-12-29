@@ -602,7 +602,8 @@
       draftId: D.uid('drf'), pendingId: '', salespersonId: empId, date: D.todayIso(),
       companyName: '', companyType: '', otherCompanyType: '', personName: '', designation: '',
       countryCode: '+971', contactNumber: '', emailId: '', meetingType: 'Existing Customer Meeting',
-      otherMeetingDesc: '', description: '', remarks: '', arrivalTime: '', departureTime: '', fieldTripNumber: null
+      otherMeetingDesc: '', description: '', attachment: null, attachmentNote: '', remarks: '',
+      arrivalTime: '', departureTime: '', fieldTripNumber: null
     };
   }
   function ensureDrafts(empId) {
@@ -646,29 +647,29 @@
 
           <div class="grid-form">
             <div class="field">
-              <label>Date *</label>
-              <input type="date" name="date" required value="${D.esc(d.date)}" oninput="IKAN_SALES.setDraft('date', this.value)">
+              <label>Date</label>
+              <input type="date" name="date" value="${D.esc(d.date)}" oninput="IKAN_SALES.setDraft('date', this.value)">
             </div>
             <div class="field">
-              <label>Company Name *</label>
-              <input type="text" name="companyName" list="ikan-cust-list" required placeholder="Search or enter new company..." value="${D.esc(d.companyName)}" onchange="IKAN_SALES.autofillFromCustomer(this.value)" oninput="IKAN_SALES.setDraft('companyName', this.value)">
+              <label>Company Name</label>
+              <input type="text" name="companyName" list="ikan-cust-list" placeholder="Search or enter new company..." value="${D.esc(d.companyName)}" onchange="IKAN_SALES.autofillFromCustomer(this.value)" oninput="IKAN_SALES.setDraft('companyName', this.value)">
               <datalist id="ikan-cust-list">${customers.map(c => `<option value="${D.esc(c.companyName)}"></option>`).join('')}</datalist>
             </div>
             <div class="field">
-              <label>Company Type *</label>
-              <select name="companyType" required onchange="IKAN_SALES.setDraft('companyType', this.value);IKAN_APP.render()">
+              <label>Company Type</label>
+              <select name="companyType" onchange="IKAN_SALES.setDraft('companyType', this.value);IKAN_APP.render()">
                 <option value="">Select type</option>
                 ${companyTypes.map(t => `<option ${d.companyType === t ? 'selected' : ''}>${D.esc(t)}</option>`).join('')}
               </select>
             </div>
             <div class="field">
-              <label>Other Company Type${d.companyType === 'Other' ? ' *' : ''}</label>
-              <input type="text" name="otherCompanyType" ${d.companyType === 'Other' ? 'required' : ''} placeholder="If Other selected" value="${D.esc(d.otherCompanyType)}" oninput="IKAN_SALES.setDraft('otherCompanyType', this.value)">
+              <label>Other Company Type</label>
+              <input type="text" name="otherCompanyType" placeholder="If Other selected" value="${D.esc(d.otherCompanyType)}" oninput="IKAN_SALES.setDraft('otherCompanyType', this.value)">
             </div>
 
             <div class="field">
-              <label>Person Name *</label>
-              <input type="text" name="personName" required placeholder="Contact person" value="${D.esc(d.personName)}" oninput="IKAN_SALES.setDraft('personName', this.value)">
+              <label>Person Name</label>
+              <input type="text" name="personName" placeholder="Contact person" value="${D.esc(d.personName)}" oninput="IKAN_SALES.setDraft('personName', this.value)">
             </div>
             <div class="field">
               <label>Designation</label>
@@ -688,23 +689,44 @@
               <input type="email" name="emailId" placeholder="name@company.com" value="${D.esc(d.emailId)}" oninput="IKAN_SALES.setDraft('emailId', this.value)">
             </div>
             <div class="field span-2">
-              <label>Meeting Type (Categorized) *</label>
-              <select name="meetingType" required onchange="IKAN_SALES.setDraft('meetingType', this.value);IKAN_APP.render()">
+              <label>Meeting Type (Categorized)</label>
+              <select name="meetingType" onchange="IKAN_SALES.setDraft('meetingType', this.value);IKAN_APP.render()">
                 ${mtgGroups.map(g => `<optgroup label="${D.esc(g.group)}">${g.items.map(it => `<option value="${D.esc(it)}" ${d.meetingType === it ? 'selected' : ''}>${D.esc(it)}</option>`).join('')}</optgroup>`).join('')}
               </select>
             </div>
 
             ${d.meetingType === 'Other' ? `
               <div class="field span-4">
-                <label>Other Meeting Activity Description *</label>
-                <input type="text" name="otherMeetingDesc" required value="${D.esc(d.otherMeetingDesc)}" placeholder="Specify activity type..." oninput="IKAN_SALES.setDraft('otherMeetingDesc', this.value)">
+                <label>Other Meeting Activity Description</label>
+                <input type="text" name="otherMeetingDesc" value="${D.esc(d.otherMeetingDesc)}" placeholder="Specify activity type..." oninput="IKAN_SALES.setDraft('otherMeetingDesc', this.value)">
               </div>
             ` : ''}
 
             <div class="field span-4">
-              <label>Description / Details *</label>
-              <textarea name="description" required placeholder="Key technical, project, or commercial discussion details..." oninput="IKAN_SALES.setDraft('description', this.value)">${D.esc(d.description)}</textarea>
+              <label>Description / Details</label>
+              <textarea name="description" placeholder="Key technical, project, or commercial discussion details..." oninput="IKAN_SALES.setDraft('description', this.value)">${D.esc(d.description)}</textarea>
             </div>
+
+            <div class="field span-2">
+              <label>Attachment (Image / PNG / PDF / Excel / Word)</label>
+              <input type="file" id="mtg-attach-input" accept="image/*,.pdf,.xls,.xlsx,.csv,.doc,.docx" onchange="IKAN_SALES.handleDraftAttachment(this.files && this.files[0])">
+              ${d.attachment ? `
+                <div class="row mt-8" style="gap:8px;padding:6px 10px;border:1px solid var(--border);border-radius:8px;background:#f8fafc;align-items:center">
+                  ${String(d.attachment.type || '').startsWith('image/') && d.attachment.dataUrl ? `<img src="${d.attachment.dataUrl}" alt="Preview" style="width:36px;height:36px;object-fit:cover;border-radius:5px;border:1px solid var(--border)">` : `<span style="font-size:18px">📎</span>`}
+                  <div style="flex:1;min-width:0">
+                    <div style="font-size:12px;font-weight:700;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${D.esc(d.attachment.name)}</div>
+                    <small class="muted">${Math.max(1, Math.round((d.attachment.size || 0) / 1024))} KB</small>
+                  </div>
+                  <button type="button" class="btn-sm btn-ghost" onclick="IKAN_SALES.clearDraftAttachment()" title="Remove attachment">✕ Remove</button>
+                </div>
+              ` : `<small class="muted">Optional · Photos, business cards, LPO, PDF, Excel, Word (max 1.5 MB)</small>`}
+            </div>
+            <div class="field span-2">
+              <label>Attachment Description (What is this file?)</label>
+              <input type="text" name="attachmentNote" placeholder="e.g., Site photo, Business card, LPO, BOQ, Quotation..." value="${D.esc(d.attachmentNote || '')}" oninput="IKAN_SALES.setDraft('attachmentNote', this.value)">
+              <small class="muted">Optional short note about the attached file</small>
+            </div>
+
             <div class="field span-4">
               <label>Remarks</label>
               <textarea name="remarks" style="min-height:60px" placeholder="Follow-up notes or next steps" oninput="IKAN_SALES.setDraft('remarks', this.value)">${D.esc(d.remarks)}</textarea>
@@ -737,7 +759,7 @@
             <h3 class="mb-12">Submitted Today (${submittedToday})</h3>
             ${st.visits.filter(v => v.salespersonId === empId && v.date === today).map((v, i) => `
               <div class="draft-card mb-12" style="margin-bottom:8px" onclick="IKAN_MGMT.viewVisitDetail('${D.esc(v.recordId)}')">
-                <div class="between"><strong>${D.esc(v.companyName)}</strong><span class="badge badge-green">Saved</span></div>
+                <div class="between"><strong>${D.esc(v.companyName)}${v.attachment ? ' 📎' : ''}</strong><span class="badge badge-green">Saved</span></div>
                 <small>${D.esc(v.meetingType)} · ${D.esc(v.channel)}</small>
               </div>
             `).join('') || `<small class="muted">No meetings submitted yet today.</small>`}
@@ -873,19 +895,19 @@
         ${isStaff ? `
           <form class="card" onsubmit="IKAN_SALES.submitLeave(event)">
             <h2 class="mb-12">Apply for Leave / Vacation</h2>
-            <div class="field"><label>Leave Type *</label><select name="type" required><option>Annual Leave</option><option>Vacation</option><option>Sick Leave</option><option>Emergency Leave</option><option>Unpaid Leave</option></select></div>
+            <div class="field"><label>Leave Type</label><select name="type"><option>Annual Leave</option><option>Vacation</option><option>Sick Leave</option><option>Emergency Leave</option><option>Unpaid Leave</option></select></div>
             <div class="grid-2">
               <div class="field">
-                <label>Start Date (Scroll &amp; Select) *</label>
+                <label>Start Date (Scroll &amp; Select)</label>
                 ${renderDateDropdowns('start', D.todayIso(), "IKAN_SALES.syncLeaveDateDropdowns(this.form,'start')")}
               </div>
               <div class="field">
-                <label>End Date (Scroll &amp; Select) *</label>
+                <label>End Date (Scroll &amp; Select)</label>
                 ${renderDateDropdowns('end', D.todayIso(), "IKAN_SALES.syncLeaveDateDropdowns(this.form,'end')")}
               </div>
             </div>
             <div id="lv-days-box" class="mb-12" style="background:var(--green-100);color:var(--green-700);padding:8px 12px;border-radius:8px;font-size:13px;font-weight:600">Calculated duration: 1 calendar day(s) (includes weekends &amp; public holidays).</div>
-            <div class="field"><label>Reason (omit medical details) *</label><input type="text" name="reason" required placeholder="Leave reason"></div>
+            <div class="field"><label>Reason (omit medical details)</label><input type="text" name="reason" placeholder="Leave reason (optional)"></div>
             <div class="field"><label>Handover Notes</label><input type="text" name="handover" placeholder="Pending follow-ups &amp; backup salesperson"></div>
             <div class="between mt-12">
               <small class="muted">No medical certificate upload in app — share privately with HR if required.</small>
@@ -977,6 +999,61 @@
   }
 
   function setDraft(k, v) { if (DRAFTS[DRAFT_IDX]) DRAFTS[DRAFT_IDX][k] = v; }
+
+  function handleDraftAttachment(file) {
+    const d = DRAFTS[DRAFT_IDX];
+    if (!d || !file) return;
+    const isImage = String(file.type || '').startsWith('image/');
+    if (!isImage && file.size > 1536 * 1024) {
+      toast('File is larger than 1.5 MB. Please upload a smaller PDF / Excel / document.', true);
+      const inp = document.getElementById('mtg-attach-input');
+      if (inp) inp.value = '';
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      const rawUrl = String(reader.result || '');
+      if (isImage) {
+        const img = new Image();
+        img.onload = () => {
+          try {
+            const maxDim = 1200;
+            let w = img.width, h = img.height;
+            if (w > maxDim || h > maxDim) {
+              if (w >= h) { h = Math.round(h * maxDim / w); w = maxDim; }
+              else { w = Math.round(w * maxDim / h); h = maxDim; }
+            }
+            const c = document.createElement('canvas');
+            c.width = w; c.height = h;
+            c.getContext('2d').drawImage(img, 0, 0, w, h);
+            const compressed = c.toDataURL('image/jpeg', 0.78);
+            d.attachment = { name: file.name, type: 'image/jpeg', size: Math.round(compressed.length * 0.75), dataUrl: compressed };
+          } catch {
+            d.attachment = { name: file.name, type: file.type || 'image/png', size: file.size, dataUrl: rawUrl };
+          }
+          toast(`Attached ${file.name}`);
+          global.IKAN_APP.render();
+        };
+        img.onerror = () => {
+          d.attachment = { name: file.name, type: file.type || 'image/png', size: file.size, dataUrl: rawUrl };
+          toast(`Attached ${file.name}`);
+          global.IKAN_APP.render();
+        };
+        img.src = rawUrl;
+      } else {
+        d.attachment = { name: file.name, type: file.type || 'application/octet-stream', size: file.size, dataUrl: rawUrl };
+        toast(`Attached ${file.name}`);
+        global.IKAN_APP.render();
+      }
+    };
+    reader.readAsDataURL(file);
+  }
+
+  function clearDraftAttachment() {
+    if (!DRAFTS[DRAFT_IDX]) return;
+    DRAFTS[DRAFT_IDX].attachment = null;
+    global.IKAN_APP.render();
+  }
   function autofillFromCustomer(compName) {
     const d = DRAFTS[DRAFT_IDX];
     if (!d) return;
@@ -1024,24 +1101,40 @@
     global.IKAN_APP.nav('meetings');
   }
 
+  function hasDraftContent(d) {
+    if (!d) return false;
+    return Boolean(
+      (d.companyName || '').trim() || (d.personName || '').trim() ||
+      (d.description || '').trim() || (d.remarks || '').trim() ||
+      (d.attachmentNote || '').trim() || d.attachment
+    );
+  }
+
   function isDuplicate(d, u) {
-    return D.getState().visits.some(v => v.salespersonId === u.id && v.date === (d.date || D.todayIso()) && v.companyName.toLowerCase() === d.companyName.trim().toLowerCase() && v.description.toLowerCase() === d.description.trim().toLowerCase());
+    const cName = (d.companyName || '').trim().toLowerCase();
+    const desc = (d.description || '').trim().toLowerCase();
+    if (!cName || !desc) return false;
+    return D.getState().visits.some(v => v.salespersonId === u.id && v.date === (d.date || D.todayIso()) && v.companyName.toLowerCase() === cName && v.description.toLowerCase() === desc);
   }
 
   function commitSingleDraft(d, u) {
     const st = D.getState();
     const att = D.getTodayAttendance(u.id);
     const openTrip = att && (att.fieldTrips || []).find(tr => !tr.returnTime);
-    const mType = d.meetingType === 'Other' && d.otherMeetingDesc ? `Other: ${d.otherMeetingDesc.trim()}` : d.meetingType;
+    const mType = d.meetingType === 'Other' && d.otherMeetingDesc ? `Other: ${d.otherMeetingDesc.trim()}` : (d.meetingType || 'Existing Customer Meeting');
     const lat = (att && att.lastLat) || '', lng = (att && att.lastLng) || '';
+    const compName = (d.companyName || '').trim() || 'General Visit';
     const visit = {
       recordId: D.uid('visit'), id: st.visits.length, salespersonId: u.id, salespersonName: u.name, archivedEmployee: false,
-      date: d.date || D.todayIso(), companyName: d.companyName.trim(),
-      companyType: d.companyType === 'Other' && d.otherCompanyType ? d.otherCompanyType.trim() : d.companyType,
-      personName: d.personName.trim(), designation: (d.designation || '').trim(), countryCode: d.countryCode || '+971',
+      date: d.date || D.todayIso(), companyName: compName,
+      companyType: d.companyType === 'Other' && d.otherCompanyType ? d.otherCompanyType.trim() : (d.companyType || ''),
+      personName: (d.personName || '').trim(), designation: (d.designation || '').trim(), countryCode: d.countryCode || '+971',
       contactNumber: (d.contactNumber || '').trim(), emailId: (d.emailId || '').trim(),
       meetingType: mType, channel: D.classifyChannel(d.meetingType),
-      description: d.description.trim(), remarks: (d.remarks || '').trim(),
+      description: (d.description || '').trim(),
+      attachment: d.attachment || null,
+      attachmentNote: (d.attachmentNote || '').trim(),
+      remarks: (d.remarks || '').trim(),
       latitude: lat, longitude: lng, googleMapsLink: lat && lng ? `https://www.google.com/maps?q=${lat},${lng}` : '',
       fieldTripNumber: d.fieldTripNumber || (openTrip ? openTrip.tripNumber : null),
       attendanceSessionId: att ? att.id : '', arrivalTime: d.arrivalTime || '', departureTime: d.departureTime || '',
@@ -1057,7 +1150,7 @@
   function submitCurrentMeeting(e) {
     e.preventDefault();
     const u = global.IKAN_APP.getUser(), d = DRAFTS[DRAFT_IDX];
-    if (!u || !d || !d.companyName || !d.personName || !d.description) return toast('Please fill required meeting fields.', true);
+    if (!u || !hasDraftContent(d)) return toast('Please enter at least one detail or attachment before submitting.', true);
     if (isDuplicate(d, u)) return toast('Duplicate meeting report prevented — already submitted today.', true);
     const saved = commitSingleDraft(d, u);
     DRAFTS.splice(DRAFT_IDX, 1);
@@ -1071,8 +1164,8 @@
 
   function submitAllDrafts() {
     const u = global.IKAN_APP.getUser();
-    const ready = DRAFTS.filter(d => d.companyName && d.personName && d.description && !isDuplicate(d, u));
-    if (!ready.length) return toast('Complete at least one valid meeting draft first.', true);
+    const ready = DRAFTS.filter(d => hasDraftContent(d) && !isDuplicate(d, u));
+    if (!ready.length) return toast('Enter at least one detail or attachment in a draft first.', true);
     ready.forEach(d => commitSingleDraft(d, u));
     DRAFTS = [blankDraft(u.id)]; DRAFT_IDX = 0;
     D.saveState(`${u.name} submitted ${ready.length} meeting reports`, u.name);
@@ -1097,7 +1190,7 @@
     if (st.leaveRequests.some(r => r.salespersonId === u.id && r.status !== 'Rejected' && r.startDate <= fd.endDate && r.endDate >= fd.startDate)) {
       return toast('Dates overlap an existing leave request.', true);
     }
-    st.leaveRequests.unshift({ id: D.uid('lv'), salespersonId: u.id, type: fd.type, startDate: fd.startDate, endDate: fd.endDate, days, reason: fd.reason.trim(), handover: (fd.handover || '').trim(), status: 'Pending', createdAt: new Date().toISOString() });
+    st.leaveRequests.unshift({ id: D.uid('lv'), salespersonId: u.id, type: fd.type, startDate: fd.startDate, endDate: fd.endDate, days, reason: (fd.reason || '').trim(), handover: (fd.handover || '').trim(), status: 'Pending', createdAt: new Date().toISOString() });
     D.addNotification('management', '', `${u.name} applied for ${days}d ${fd.type}`);
     D.saveState(`${u.name} submitted ${fd.type} (${days}d)`, u.name);
     toast('Leave request submitted.');
@@ -1120,7 +1213,7 @@
     toast, openModal, avatarHtml, logoHtml, renderGeoMap, renderLogin,
     renderSalesHome, renderAddMeeting, renderSalesAttendance, renderLeaveView,
     startWork, endWork, ensureAutoGps, stopAutoGpsWatch, retryGpsNow, getLiveGps: () => LAST_GPS_STATE,
-    setDraft, autofillFromCustomer, confirmStopIntoMeeting, addAnotherDraft, selectDraft, removeDraft, saveDraft, loadPendingDraft, submitCurrentMeeting, submitAllDrafts,
+    setDraft, handleDraftAttachment, clearDraftAttachment, autofillFromCustomer, confirmStopIntoMeeting, addAnotherDraft, selectDraft, removeDraft, saveDraft, loadPendingDraft, submitCurrentMeeting, submitAllDrafts,
     previewLeaveDays, syncLeaveDateDropdowns, submitLeave, decideLeave
   };
 })(window);

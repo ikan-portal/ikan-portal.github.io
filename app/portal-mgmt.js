@@ -1370,7 +1370,7 @@
                 <tr>
                   <td style="white-space:nowrap">${D.fmtDate(v.date)}</td>
                   <td><div class="row" style="gap:7px">${S.avatarHtml(v.salespersonId, 'avatar-sm')}<strong>${D.esc(v.salespersonName)}</strong></div></td>
-                  <td><strong>${D.esc(v.companyName)}</strong><small style="display:block">${D.esc(v.companyType || '—')}</small></td>
+                  <td><strong>${D.esc(v.companyName)}${v.attachment ? ' <span title="Has attachment">📎</span>' : ''}</strong><small style="display:block">${D.esc(v.companyType || '—')}</small></td>
                   <td>${D.esc(v.personName || '—')}<small style="display:block">${D.esc(v.designation || '')}</small></td>
                   <td>${D.esc(v.meetingType)}</td>
                   <td><span class="badge ${v.channel === 'Physical' ? 'badge-green' : 'badge-blue'}">${D.esc(v.channel)}</span></td>
@@ -1401,6 +1401,16 @@
         <div class="detail-item"><dt>Field Trip</dt><dd>${v.fieldTripNumber ? 'FIELD TRIP ' + String(v.fieldTripNumber).padStart(2, '0') : '—'}</dd></div>
       </dl>
       <div class="mt-12"><strong style="font-size:12px;color:var(--muted);text-transform:uppercase">Discussion Details</strong><p style="margin-top:4px;white-space:pre-wrap">${D.esc(v.description || '—')}</p></div>
+      ${(v.attachment || v.attachmentNote) ? `
+        <div class="mt-12" style="padding:12px;border:1px solid var(--border);border-radius:10px;background:#f8fafc">
+          <strong style="font-size:12px;color:var(--muted);text-transform:uppercase">📎 Attachment</strong>
+          ${v.attachmentNote ? `<p style="margin:6px 0 8px;font-weight:600;color:var(--ink)">${D.esc(v.attachmentNote)}</p>` : ''}
+          ${v.attachment && v.attachment.dataUrl ? `
+            ${String(v.attachment.type || '').startsWith('image/') ? `<div class="mb-8"><a href="${v.attachment.dataUrl}" download="${D.esc(v.attachment.name || 'attachment.jpg')}" target="_blank" rel="noreferrer"><img src="${v.attachment.dataUrl}" alt="${D.esc(v.attachment.name || 'Attachment')}" style="max-width:100%;max-height:240px;border-radius:8px;border:1px solid var(--border);display:block"></a></div>` : ''}
+            <a class="btn-sm btn-primary" style="display:inline-flex;text-decoration:none" href="${v.attachment.dataUrl}" download="${D.esc(v.attachment.name || 'attachment')}">⬇ Download ${D.esc(v.attachment.name || 'Attachment')}${v.attachment.size ? ` (${Math.max(1, Math.round(v.attachment.size / 1024))} KB)` : ''}</a>
+          ` : ''}
+        </div>
+      ` : ''}
       ${v.remarks ? `<div class="mt-12"><strong style="font-size:12px;color:var(--muted);text-transform:uppercase">Remarks</strong><p style="margin-top:4px;white-space:pre-wrap">${D.esc(v.remarks)}</p></div>` : ''}
       ${canTask || (u && u.role === 'admin') ? `
         <div class="between mt-16" style="border-top:1px solid var(--border);padding-top:12px">

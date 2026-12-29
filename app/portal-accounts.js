@@ -23,9 +23,12 @@
           <h2 style="font-size:21px">Accounts Sales Update Portal</h2>
           <small>One Excel File. One Submission. Complete Automatic Sales Updates — upload your existing workbook as-is.</small>
         </div>
-        <div style="text-align:right">
-          <small style="display:block">Latest Sales Update Date</small>
-          <strong style="font-size:17px">${st.latestSalesUpdateDate ? D.fmtDate(st.latestSalesUpdateDate) : 'No uploads yet'}</strong>
+        <div class="row" style="gap:14px">
+          <div style="text-align:right">
+            <small style="display:block">Latest Sales Update Date</small>
+            <strong style="font-size:17px">${st.latestSalesUpdateDate ? D.fmtDate(st.latestSalesUpdateDate) : 'No uploads yet'}</strong>
+          </div>
+          <button type="button" class="btn-green" onclick="IKAN_APP.nav('sales')">View Sales Performance →</button>
         </div>
       </div>
 
@@ -54,6 +57,39 @@
 
       <!-- Step 2: Automatic Import Preview (Section 30) -->
       ${CURRENT_PREVIEW ? renderPreviewPanel(CURRENT_PREVIEW) : ''}
+
+      <!-- Live Uploaded Sales Performance Summary (appears automatically once Excel is uploaded) -->
+      ${st.latestSalesUpdateDate ? (() => {
+        const yrs = Object.keys(st.salesData || { '2026': 1 }).sort();
+        const yr = yrs.includes('2026') ? '2026' : yrs[yrs.length - 1];
+        const emps = D.getActiveEmployees();
+        return `
+          <div class="card mb-16">
+            <div class="between mb-12">
+              <div>
+                <h2>Sales Performance Overview (${D.esc(yr)})</h2>
+                <small>Auto-updated from your Excel upload (${D.fmtDate(st.latestSalesUpdateDate)}) — click <strong>Full Charts &amp; Monthly Breakdown</strong> for details</small>
+              </div>
+              <button type="button" class="btn-primary btn-sm" onclick="IKAN_APP.nav('sales')">Full Charts &amp; Monthly Breakdown →</button>
+            </div>
+            <div class="grid-3">
+              ${emps.map(e => {
+                const sm = D.getSalesMetrics(e.id, yr, 'Full year');
+                return `
+                  <div class="kpi-card" style="cursor:pointer" onclick="IKAN_APP.setFilter('salesEmp','${e.id}');IKAN_APP.nav('sales')">
+                    <div class="between mb-8">
+                      <div class="row" style="gap:7px">${S.avatarHtml(e.id, 'avatar-sm')}<strong>${D.esc(e.name)}</strong></div>
+                      <span class="badge ${sm.achievement !== null && sm.achievement >= 100 ? 'badge-green' : 'badge-blue'}">${sm.achievement !== null ? sm.achievement.toFixed(1) + '%' : '—'}</span>
+                    </div>
+                    <span class="kpi-val" style="font-size:19px">${sm.totalActual !== null ? D.fmtAed(sm.totalActual) : 'Not Entered'}</span>
+                    <span class="kpi-sub">Target: ${sm.totalTarget !== null ? D.fmtAed(sm.totalTarget) : '—'} · ${sm.recordedMonths} mo</span>
+                  </div>
+                `;
+              }).join('')}
+            </div>
+          </div>
+        `;
+      })() : ''}
 
       <!-- Step 3: Upload History (Section 35) -->
       <div class="card">

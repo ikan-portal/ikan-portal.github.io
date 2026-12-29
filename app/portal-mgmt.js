@@ -51,9 +51,6 @@
         mapPins.push({ lat: att.lastLat, lng: att.lastLng, label: emp.name + ' (Live)', color: '#16a34a' });
       }
     });
-    st.visits.filter(v => !v.archivedEmployee && v.latitude && v.longitude).slice(0, 8).forEach(v => {
-      mapPins.push({ lat: v.latitude, lng: v.longitude, label: v.salespersonName + ': ' + v.companyName, color: '#2563eb' });
-    });
 
     const dashFocus = ctx.dashFocus || 'all'; // 'all' | 'adil' | 'ajay' | 'jenny'
     const focusId = dashFocus !== 'all' && activeEmps.some(e => e.id === dashFocus) ? dashFocus : (ctx.dashRep && activeEmps.some(e => e.id === ctx.dashRep) ? ctx.dashRep : activeEmps[0].id);

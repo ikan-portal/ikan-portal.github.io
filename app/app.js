@@ -20,6 +20,12 @@
       const mg = D.MANAGEMENT_USERS && D.MANAGEMENT_USERS[0];
       return mg ? { ...mg } : null;
     }
+    if (D.PORTAL_MODE === 'accounts') {
+      const forceLogin = new URLSearchParams(global.location && global.location.search || '').get('login') === '1';
+      if (forceLogin) return null;
+      const acc = D.ACCOUNTS_USERS && D.ACCOUNTS_USERS[0];
+      return acc ? { ...acc } : null;
+    }
     return null;
   }
 

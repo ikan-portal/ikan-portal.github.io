@@ -280,10 +280,20 @@
     return { annualTarget: null, quarterlyTargets: [null, null, null, null], monthlyTargets: Array(12).fill(null), monthlyActuals: Array(12).fill(null), warnings: [] };
   }
 
+  const SUPPORTED_YEARS = ['2025', '2026', '2027', '2028', '2029', '2030'];
+
   function createEmptySalesYear(employees) {
     const obj = {};
     (employees || DEFAULT_EMPLOYEES).forEach(e => { obj[e.id] = createEmptySalesRec(); });
     return obj;
+  }
+
+  function ensureSupportedSalesYears(salesObj, employees) {
+    const out = { ...(salesObj || {}) };
+    SUPPORTED_YEARS.forEach(yr => {
+      if (!out[yr]) out[yr] = createEmptySalesYear(employees);
+    });
+    return out;
   }
 
   function createDefaultState() {
@@ -318,7 +328,7 @@
       chats: { adil: [], ajay: [], jenny: [] },
       accountsChats: { adil: [], ajay: [], jenny: [] },
       quotations: [],
-      salesData: { '2025': createEmptySalesYear(), '2026': createEmptySalesYear(), '2027': createEmptySalesYear() },
+      salesData: ensureSupportedSalesYears({}, DEFAULT_EMPLOYEES),
       accountsUploads: [],  // Upload history + snapshots for restore
       latestSalesUpdateDate: '',
       notifications: [],
@@ -342,7 +352,7 @@
         passwords: { ...base.passwords, ...(p.passwords || {}) },
         employees: Array.isArray(p.employees) && p.employees.length ? p.employees : base.employees,
         leaveBalances: { ...base.leaveBalances, ...(p.leaveBalances || {}) },
-        salesData: { ...base.salesData, ...(p.salesData || {}) },
+        salesData: ensureSupportedSalesYears({ ...base.salesData, ...(p.salesData || {}) }, Array.isArray(p.employees) && p.employees.length ? p.employees : base.employees),
         accountsUploads: Array.isArray(p.accountsUploads) ? p.accountsUploads : [],
         pendingReports: Array.isArray(p.pendingReports) ? p.pendingReports : [],
         products: Array.isArray(p.products) && p.products.length ? p.products : base.products,
@@ -507,6 +517,7 @@
         Object.assign(STATE, d, {
           settings: { ...DEFAULT_SETTINGS, ...(STATE.settings || {}), ...(d.settings || {}) },
           passwords: { ...DEFAULT_PASSWORDS, ...(STATE.passwords || {}), ...(d.passwords || {}) },
+          salesData: ensureSupportedSalesYears(d.salesData || STATE.salesData, d.employees || STATE.employees),
           chats: { adil: [], ajay: [], jenny: [], ...(STATE.chats || {}), ...(d.chats || {}) },
           accountsChats: { adil: [], ajay: [], jenny: [], ...(STATE.accountsChats || {}), ...(d.accountsChats || {}) },
           quotations: Array.isArray(d.quotations) ? d.quotations : (STATE.quotations || [])
@@ -636,7 +647,7 @@
   }
 
   function getLeaveSummary(empId, yr) {
-    const yearStr = String(yr || '2027');
+    const yearStr = String(yr || todayIso().slice(0, 4));
     const bal = STATE.leaveBalances[empId] || { entitlement: 30, carryForward: 0, usedOpening: 0, hrConfirmed: false };
     const reqs = STATE.leaveRequests.filter(r => r.salespersonId === empId && (r.startDate || '').startsWith(yearStr));
     const today = todayIso();
@@ -946,7 +957,7 @@
   }
 
   global.IKAN_DATA = {
-    PORTAL_MODE, ASSETS, MANAGEMENT_USERS, ACCOUNTS_USERS, MONTHS, MONTHS_FULL, NON_PHYSICAL_TYPES, PAYMENT_TERMS,
+    PORTAL_MODE, ASSETS, MANAGEMENT_USERS, ACCOUNTS_USERS, SUPPORTED_YEARS, MONTHS, MONTHS_FULL, NON_PHYSICAL_TYPES, PAYMENT_TERMS,
     getState: () => STATE,
     isDemoMode: () => DEMO_MODE,
     enterDemoMode, exitDemoMode,

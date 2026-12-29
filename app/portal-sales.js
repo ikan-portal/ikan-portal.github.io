@@ -829,7 +829,7 @@
   function renderDateDropdowns(prefix, defaultIso, onChangeJs) {
     const iso = (defaultIso || D.todayIso()).slice(0, 10);
     const [yy, mm, dd] = iso.split('-').map(Number);
-    const years = [2025, 2026, 2027, 2028];
+    const years = [2025, 2026, 2027, 2028, 2029, 2030];
     const days = Array.from({ length: 31 }, (_, i) => i + 1);
     return `
       <div style="display:grid;grid-template-columns:68px 1fr 82px;gap:6px">
@@ -877,9 +877,10 @@
     const canApprove = ctx.user.role === 'admin' || Boolean(ctx.user.canApproveLeave);
     const focusId = isStaff ? ctx.user.id : (ctx.selectedPerson || D.getActiveEmployees()[0].id);
     const emp = D.getAllEmployees().find(e => e.id === focusId) || D.getActiveEmployees()[0];
-    const sum = D.getLeaveSummary(focusId, '2027');
+    const leaveYear = ctx.leaveYear || D.todayIso().slice(0, 4);
+    const sum = D.getLeaveSummary(focusId, leaveYear);
     const reqs = st.leaveRequests.filter(r => isStaff ? r.salespersonId === ctx.user.id : (!ctx.selectedPerson || r.salespersonId === ctx.selectedPerson));
-    const plannerMonth = ctx.plannerMonth || '2027-01';
+    const plannerMonth = ctx.plannerMonth || D.todayIso().slice(0, 7);
     const [pY, pM] = plannerMonth.split('-').map(Number);
     const dim = new Date(Date.UTC(pY, pM, 0)).getUTCDate();
 
@@ -917,7 +918,7 @@
         ` : `
           <div class="card">
             <h2 class="mb-12">Upcoming Vacation Planner (${D.MONTHS[pM - 1]} ${pY})</h2>
-            <div class="between mb-12"><small>Approved annual leave &amp; planned vacations</small><input type="month" value="${plannerMonth}" onchange="IKAN_APP.setFilter('plannerMonth', this.value)"></div>
+            <div class="between mb-12"><small>Approved annual leave &amp; planned vacations (2025–2030)</small><input type="month" min="2025-01" max="2030-12" value="${plannerMonth}" onchange="IKAN_APP.setFilter('plannerMonth', this.value)"></div>
             <div class="gantt-grid">
               ${D.getActiveEmployees().map(sp => {
                 const mS = `${plannerMonth}-01`, mE = `${plannerMonth}-${String(dim).padStart(2, '0')}`;

@@ -268,7 +268,7 @@
     const selDate = ctx.dashDate || D.todayIso();
     const yr = ctx.selectedYear || '2026';
     const period = ctx.salesPeriod || 'Full year';
-    const years = Object.keys(st.salesData || { '2025': 1, '2026': 1, '2027': 1 }).sort();
+    const years = [...new Set([...(D.SUPPORTED_YEARS || ['2025', '2026', '2027', '2028', '2029', '2030']), ...Object.keys(st.salesData || {})])].sort();
 
     // 1. Attendance & Travel Route Data
     const route = getDayRouteData(emp.id, selDate);
@@ -293,7 +293,7 @@
     const empVisitsAll = st.visits.filter(v => v.salespersonId === emp.id).sort((a, b) => b.date.localeCompare(a.date));
     const empVisits = vq ? empVisitsAll.filter(v => `${v.companyName} ${v.personName} ${v.meetingType} ${v.description}`.toLowerCase().includes(vq)) : empVisitsAll;
     const todayVisitsCnt = empVisitsAll.filter(v => v.date === D.todayIso()).length;
-    const lvSum = D.getLeaveSummary(emp.id, '2027');
+    const lvSum = D.getLeaveSummary(emp.id, ctx.leaveYear || D.todayIso().slice(0, 4));
     const empLeaves = st.leaveRequests.filter(r => r.salespersonId === emp.id);
     const empTasks = st.tasks.filter(t => t.salespersonId === emp.id);
     const empMsgs = (st.chats && st.chats[emp.id]) || [];
@@ -590,7 +590,7 @@
     const empVisits = st.visits.filter(v => v.salespersonId === emp.id && inRange(v.date));
     const allEmpVisits = st.visits.filter(v => v.salespersonId === emp.id);
     const sales = D.getSalesMetrics(emp.id, ctx.selectedYear || '2026', 'Full year');
-    const lv = D.getLeaveSummary(emp.id, '2027');
+    const lv = D.getLeaveSummary(emp.id, ctx.leaveYear || D.todayIso().slice(0, 4));
     const empTasks = st.tasks.filter(t => t.salespersonId === emp.id);
     const dayAtt = st.attendance.find(a => a.salespersonId === emp.id && a.date === refDate) || empAtt[0] || null;
     const daySum = D.computeAttendanceSummary(dayAtt);
@@ -842,8 +842,8 @@
     const firstDow = new Date(Date.UTC(yr, mo - 1, 1)).getUTCDay();
     const daysInMonth = new Date(Date.UTC(yr, mo, 0)).getUTCDate();
 
-    // Available years (every year with recorded data + 2025..2027)
-    const yrSet = new Set([2025, 2026, 2027, Number(today.slice(0, 4)), yr]);
+    // Available years (every year with recorded data + 2025..2030)
+    const yrSet = new Set([2025, 2026, 2027, 2028, 2029, 2030, Number(today.slice(0, 4)), yr]);
     recMap.forEach((_, dt) => yrSet.add(Number(dt.slice(0, 4))));
     const years = [...yrSet].sort((a, b) => b - a);
 
@@ -2051,7 +2051,7 @@
   function renderSalesPerformance(ctx) {
     const st = D.getState();
     const isStaff = ctx.user.role === 'salesperson';
-    const years = Object.keys(st.salesData || { '2025': 1, '2026': 1, '2027': 1 }).sort();
+    const years = [...new Set([...(D.SUPPORTED_YEARS || ['2025', '2026', '2027', '2028', '2029', '2030']), ...Object.keys(st.salesData || {})])].sort();
     const yr = ctx.selectedYear || (years.includes('2026') ? '2026' : years[years.length - 1]);
     const period = ctx.salesPeriod || 'Full year';
     const emps = isStaff ? [D.getAllEmployees().find(e => e.id === ctx.user.id)] : D.getAllEmployees();

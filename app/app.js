@@ -234,7 +234,7 @@
 
           <div class="topbar-meta">
             <span class="topbar-pill hide-mobile">${st.settings.appsScriptUrl ? (st.syncPending ? 'Offline' : 'Cloud Synced') : 'Local'}</span>
-            <button type="button" class="topbar-btn" onclick="IKAN_APP.openNotifications()">Alerts (${alerts.length})</button>
+            ${(CTX.user.role === 'salesperson' || CTX.user.role === 'manual_helper' || D.PORTAL_MODE === 'sales' || D.PORTAL_MODE === 'manual') ? '' : `<button type="button" class="topbar-btn" onclick="IKAN_APP.openNotifications()">Alerts (${alerts.length})</button>`}
             ${(DIRECT_SALES_USER || DIRECT_ADMIN_USER || DIRECT_MANUAL_USER) ? '' : '<button type="button" class="topbar-btn" onclick="IKAN_APP.logout()">Sign Out</button>'}
           </div>
         </header>

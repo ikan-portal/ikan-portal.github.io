@@ -72,7 +72,7 @@
               `;
             }).join('')}
           </div>
-          ${ctx.user.role === 'admin' ? `<div class="row" style="gap:6px"><button type="button" class="btn-sm btn-green" onclick="IKAN_APP.nav('settings')">Settings</button></div>` : ''}
+          ${ctx.user.role === 'admin' ? `<div class="row" style="gap:6px"><button type="button" class="btn-sm btn-red" onclick="IKAN_MGMT.adminClearTestData()">🧹 Clear All Test Data</button><button type="button" class="btn-sm btn-green" onclick="IKAN_APP.nav('settings')">Settings</button></div>` : ''}
         </div>
       </div>
     `;
@@ -5274,8 +5274,14 @@
 
   function adminClearTestData() {
     if (global.IKAN_APP.getUser().role !== 'admin') return;
-    if (!confirm('Clear ALL test Attendance, Map Routes, Tasks, Chats, Leaves, Alerts & Sales Uploads from the live database?\n\nYour 297 real Visit Reports & Clients Directory will be KEPT safely.')) return;
+    if (!confirm('Clear ALL test Attendance, Map Routes, Test Visits, Tasks, Chats, Leaves, Alerts & Sales Uploads from the live Dashboard & Cloud?\n\nOnly your original 297 real Visit Reports & 146 Clients Directory will be KEPT safely.')) return;
     const st = D.getState();
+    const seedIds = new Set((global.__IKAN_VISITS__ || []).map(v => v.recordId).filter(Boolean));
+    if (seedIds.size) {
+      st.visits = (st.visits || []).filter(v => seedIds.has(v.recordId));
+      const validComps = new Set(st.visits.map(v => String(v.companyName || '').trim().toLowerCase()));
+      st.customers = (st.customers || []).filter(c => validComps.has(String(c.companyName || '').trim().toLowerCase()));
+    }
     st.attendance = [];
     st.gpsLogs = [];
     st.pendingReports = [];
@@ -5295,8 +5301,8 @@
       st.salesData[yr] = D.createEmptySalesYear(empList);
     });
     try { localStorage.removeItem(MANUAL_DRAFT_KEY); } catch {}
-    D.saveState('Cleared all test data (real Visit Reports preserved)', 'admin');
-    S.toast('✅ Management Dashboard & Cloud Database cleared — only real Visit Reports kept!');
+    D.saveState('Cleared all test data (297 original Visit Reports preserved)', 'admin');
+    S.toast(`✅ Dashboard & Cloud completely cleared! Only your ${st.visits.length} real Visit Reports are kept.`);
     global.IKAN_APP.render();
   }
 

@@ -4305,6 +4305,7 @@
             <h2>1 · Attendance &amp; Shift (${D.esc(emp.name)} · ${D.fmtDate(selDate)})</h2>
             <small>Scroll to set Start Time &amp; End Time — saves in Draft until you tap <strong>End Trip &amp; Publish</strong> in the evening</small>
           </div>
+          ${!isStandalone ? `<button type="button" class="btn-sm btn-red" onclick="IKAN_MGMT.adminDeleteDayRecord('${emp.id}','${D.esc(selDate)}')">🗑 Delete Day Shift &amp; Draft</button>` : ''}
         </div>
         <div class="grid-form">
           <div class="field">
@@ -4539,13 +4540,13 @@
         </div>
       </div>
 
-      <!-- 4. LEAVE & VACATION (2025 - 2030 · APPLY ONLY — NO EDIT/DELETE OPTION) -->
-      <div class="card">
+      <!-- 4. LEAVE & VACATION (APPLY-ONLY ON MANUAL LINKS · FULL ADMIN EDIT/APPROVE/DELETE INSIDE /admin/) -->
+      <div class="card ${!isStandalone ? 'mb-16' : ''}">
         <form onsubmit="IKAN_MGMT.saveHelperLeave(event,'${emp.id}')">
           <div class="between mb-12">
             <div>
-              <h2>4 · Apply for Leave / Vacation (${D.esc(emp.name)})</h2>
-              <small>Scroll &amp; select dates (2025–2030) · submits directly to Management for approval</small>
+              <h2>4 · ${!isStandalone ? 'Leave &amp; Vacation — Full Admin Control' : 'Apply for Leave / Vacation'} (${D.esc(emp.name)})</h2>
+              <small>Scroll &amp; select dates (2025–2030)${!isStandalone ? ' · Admin can Add, Approve, Reject, Edit, or Delete any leave request' : ' · submits directly to Management for approval'}</small>
             </div>
           </div>
           <div class="grid-form">
@@ -4561,14 +4562,22 @@
               <label>End Date (Scroll)</label>
               ${renderManualDateDropdowns('lvEnd', selDate)}
             </div>
-            <div class="field">
-              <label>Reason (omit medical details)</label>
-              <input type="text" name="reason" placeholder="Leave reason (optional)">
-            </div>
+            ${!isStandalone ? `
+              <div class="field">
+                <label>Status (Admin)</label>
+                <select name="status"><option>Approved</option><option>Pending</option><option>Rejected</option></select>
+              </div>
+            ` : `
+              <div class="field">
+                <label>Reason (omit medical details)</label>
+                <input type="text" name="reason" placeholder="Leave reason (optional)">
+              </div>
+            `}
           </div>
-          <div class="between mt-12" style="gap:10px">
-            <input type="text" name="handover" placeholder="Handover notes / backup salesperson (optional)" style="max-width:460px">
-            <button type="submit" class="btn-primary">Submit Leave Request</button>
+          <div class="between mt-12" style="gap:10px;flex-wrap:wrap">
+            ${!isStandalone ? `<input type="text" name="reason" placeholder="Leave reason (optional)" style="flex:1;min-width:220px">` : ''}
+            <input type="text" name="handover" placeholder="Handover notes / backup salesperson (optional)" style="flex:1;min-width:220px;max-width:460px">
+            <button type="submit" class="btn-primary">${!isStandalone ? 'Save Leave Request' : 'Submit Leave Request'}</button>
           </div>
         </form>
 
@@ -4577,7 +4586,7 @@
             <h3 class="mb-12">Leave Requests (${empLeaves.length})</h3>
             <div class="table-wrap">
               <table>
-                <thead><tr><th>Type</th><th>Dates</th><th>Days</th><th>Reason</th><th>Status</th></tr></thead>
+                <thead><tr><th>Type</th><th>Dates</th><th>Days</th><th>Reason</th><th>Status</th>${!isStandalone ? '<th>Admin Actions</th>' : ''}</tr></thead>
                 <tbody>
                   ${empLeaves.map(r => `
                     <tr>
@@ -4586,6 +4595,7 @@
                       <td><strong>${r.days}</strong></td>
                       <td>${D.esc(r.reason || '—')}</td>
                       <td><span class="badge ${r.status === 'Approved' ? 'badge-green' : (r.status === 'Rejected' ? 'badge-red' : 'badge-amber')}">${D.esc(r.status)}</span></td>
+                      ${!isStandalone ? `<td><div class="row" style="gap:5px">${r.status === 'Pending' ? `<button type="button" class="btn-sm btn-green" onclick="IKAN_SALES.decideLeave('${r.id}','Approved')">Approve</button><button type="button" class="btn-sm btn-red" onclick="IKAN_SALES.decideLeave('${r.id}','Rejected')">Reject</button>` : ''}<button type="button" class="btn-sm btn-primary" onclick="IKAN_MGMT.openEditLeaveModal('${r.id}')">✎ Edit</button><button type="button" class="btn-sm btn-red" onclick="IKAN_MGMT.deleteLeave('${r.id}')">Delete</button></div></td>` : ''}
                     </tr>
                   `).join('')}
                 </tbody>
@@ -4594,6 +4604,81 @@
           </div>
         ` : ''}
       </div>
+
+      ${!isStandalone ? (() => {
+        const years = [...new Set([...(D.SUPPORTED_YEARS || ['2025', '2026', '2027', '2028', '2029', '2030']), ...Object.keys(st.salesData || {})])].sort();
+        const sYr = ctx.helperSalesYear || '2026';
+        const sMo = Number(ctx.helperSalesMonth != null ? ctx.helperSalesMonth : (Number(D.todayIso().slice(5, 7)) - 1));
+        const sRec = (st.salesData[sYr] && st.salesData[sYr][emp.id]) || D.createEmptySalesRec();
+        const curActual = sRec.monthlyActuals[sMo];
+        const curTarget = sRec.monthlyTargets[sMo];
+        const empTasks = st.tasks.filter(t => t.salespersonId === emp.id);
+        const empChats = (st.chats && st.chats[emp.id]) || [];
+        return `
+          <!-- 5 & 6 ADMIN-ONLY FULL EDIT CONTROLS (SALES PERFORMANCE + TASKS & CHAT) -->
+          <div class="grid-2">
+            <form class="card" onsubmit="IKAN_MGMT.saveHelperSales(event,'${emp.id}')">
+              <div class="between mb-12">
+                <div><h2>5 · Sales Performance Edit (${D.esc(emp.name)})</h2><small>Admin-only quick edit (2025–2030) · updates charts immediately</small></div>
+              </div>
+              <div class="grid-2">
+                <div class="field">
+                  <label>Year (2025–2030)</label>
+                  <select name="year" onchange="IKAN_APP.setFilter('helperSalesYear', this.value)">
+                    ${years.map(y => `<option value="${y}" ${y === sYr ? 'selected' : ''}>${y}</option>`).join('')}
+                  </select>
+                </div>
+                <div class="field">
+                  <label>Month</label>
+                  <select name="month" onchange="IKAN_APP.setFilter('helperSalesMonth', Number(this.value))">
+                    ${D.MONTHS.map((m, i) => `<option value="${i}" ${i === sMo ? 'selected' : ''}>${m}</option>`).join('')}
+                  </select>
+                </div>
+                <div class="field">
+                  <label>${D.MONTHS[sMo]} ${sYr} Actual (AED)</label>
+                  <input type="number" step="0.01" name="monthlyActual" placeholder="Leave blank if not entered" value="${curActual !== null && curActual !== '' ? curActual : ''}">
+                </div>
+                <div class="field">
+                  <label>${D.MONTHS[sMo]} ${sYr} Target (AED)</label>
+                  <input type="number" step="0.01" name="monthlyTarget" placeholder="Monthly target" value="${curTarget !== null && curTarget !== '' ? curTarget : ''}">
+                </div>
+              </div>
+              <div class="field">
+                <label>${sYr} Annual Target (AED)</label>
+                <input type="number" step="0.01" name="annualTarget" placeholder="Annual target" value="${sRec.annualTarget !== null && sRec.annualTarget !== '' ? sRec.annualTarget : ''}">
+              </div>
+              <button type="submit" class="btn-primary mt-8">Save Sales Performance</button>
+            </form>
+
+            <div class="card stack" style="align-content:start">
+              <div class="between">
+                <div><h2>6 · Tasks &amp; Chat Control (${D.esc(emp.name)})</h2><small>Admin can assign, edit, or delete tasks &amp; clear chats</small></div>
+                <button type="button" class="btn-sm btn-green" onclick="IKAN_MGMT.openEditTaskModal('')">+ Add Task</button>
+              </div>
+              ${empTasks.length ? `
+                <div class="stack" style="gap:6px">
+                  ${empTasks.slice(0, 6).map(t => `
+                    <div class="draft-card between" style="gap:8px;padding:8px 10px">
+                      <div><strong>${D.esc(t.title)}</strong><small style="display:block">${D.esc(t.status)} · Due ${D.fmtDate(t.dueDate)}</small></div>
+                      <div class="row" style="gap:5px">
+                        <button type="button" class="btn-sm btn-primary" onclick="IKAN_MGMT.openEditTaskModal('${D.esc(t.id)}')">✎ Edit</button>
+                        <button type="button" class="btn-sm btn-red" onclick="IKAN_MGMT.deleteTask('${D.esc(t.id)}')">Delete</button>
+                      </div>
+                    </div>
+                  `).join('')}
+                </div>
+              ` : `<small class="muted">No tasks assigned to ${D.esc(emp.name)}.</small>`}
+              <div class="between" style="border-top:1px solid var(--border);padding-top:12px;margin-top:6px">
+                <div><strong>Chat Messages (${empChats.length})</strong><small style="display:block">Direct thread with ${D.esc(emp.name)}</small></div>
+                <div class="row" style="gap:6px">
+                  <button type="button" class="btn-sm" onclick="IKAN_APP.setFilter('chatRep','${emp.id}');IKAN_APP.nav('chat')">Open Chat →</button>
+                  ${empChats.length ? `<button type="button" class="btn-sm btn-red" onclick="IKAN_MGMT.clearChatThread('${emp.id}')">Clear Chat</button>` : ''}
+                </div>
+              </div>
+            </div>
+          </div>
+        `;
+      })() : ''}
     `;
   }
 
@@ -5017,11 +5102,12 @@
     if (st.leaveRequests.some(r => r.salespersonId === empId && r.status !== 'Rejected' && r.startDate <= endDate && r.endDate >= startDate)) {
       return S.toast('Dates overlap an existing leave request.', true);
     }
+    const isAdmin = global.IKAN_APP && global.IKAN_APP.getUser().role === 'admin';
     st.leaveRequests.unshift({
       id: D.uid('lv'), salespersonId: empId, type: fd.type || 'Annual Leave',
       startDate, endDate, days,
       reason: (fd.reason || '').trim(), handover: (fd.handover || '').trim(),
-      status: 'Pending', createdAt: new Date().toISOString()
+      status: isAdmin && fd.status ? fd.status : 'Pending', createdAt: new Date().toISOString()
     });
     D.addNotification('management', '', `${emp ? emp.name : empId} applied for ${days}d ${fd.type || 'Leave'}`);
     D.saveState(`Applied ${days}d ${fd.type || 'Leave'} for ${emp ? emp.name : empId}`, manualActorLabel(empId));
@@ -5150,6 +5236,42 @@
     global.IKAN_APP.render();
   }
 
+  function saveHelperSales(e, empId) {
+    e.preventDefault();
+    if (global.IKAN_APP.getUser().role !== 'admin') return;
+    const fd = Object.fromEntries(new FormData(e.target).entries());
+    const yr = String(fd.year || '2026');
+    const mo = Number(fd.month || 0);
+    const st = D.getState();
+    if (!st.salesData[yr]) st.salesData[yr] = D.createEmptySalesYear();
+    if (!st.salesData[yr][empId]) st.salesData[yr][empId] = D.createEmptySalesRec();
+    const rec = st.salesData[yr][empId];
+    const numOrNull = v => (String(v || '').trim() === '' ? null : Number(v));
+    rec.monthlyActuals[mo] = numOrNull(fd.monthlyActual);
+    rec.monthlyTargets[mo] = numOrNull(fd.monthlyTarget);
+    if (String(fd.annualTarget || '').trim() !== '') rec.annualTarget = Number(fd.annualTarget);
+    st.latestSalesUpdateDate = D.todayIso();
+    const emp = D.getAllEmployees().find(x => x.id === empId);
+    D.saveState(`Updated ${D.MONTHS[mo]} ${yr} sales for ${emp ? emp.name : empId}`, 'admin');
+    S.toast(`Sales Performance updated for ${emp ? emp.name : empId} (${D.MONTHS[mo]} ${yr}).`);
+    global.IKAN_APP.render();
+  }
+
+  function adminDeleteDayRecord(empId, dateIso) {
+    if (global.IKAN_APP.getUser().role !== 'admin') return;
+    const emp = D.getAllEmployees().find(x => x.id === empId);
+    if (!confirm(`Delete ${emp ? emp.name : empId}'s shift, route & draft for ${D.fmtDate(dateIso)}?`)) return;
+    const st = D.getState();
+    st.attendance = st.attendance.filter(a => !(a.salespersonId === empId && a.date === dateIso));
+    st.gpsLogs = (st.gpsLogs || []).filter(g => !(g.salespersonId === empId && g.date === dateIso));
+    const all = loadAllManualDrafts();
+    delete all[`${empId}|${dateIso}`];
+    saveAllManualDrafts(all);
+    D.saveState(`Deleted attendance & route for ${emp ? emp.name : empId} (${dateIso})`, 'admin');
+    S.toast(`Deleted shift & draft for ${emp ? emp.name : empId} (${D.fmtDate(dateIso)}).`);
+    global.IKAN_APP.render();
+  }
+
   function adminClearTestData() {
     if (global.IKAN_APP.getUser().role !== 'admin') return;
     if (!confirm('Clear ALL test Attendance, Map Routes, Tasks, Chats, Leaves, Alerts & Sales Uploads from the live database?\n\nYour 297 real Visit Reports & Clients Directory will be KEPT safely.')) return;
@@ -5179,7 +5301,7 @@
   }
 
   global.IKAN_MGMT = {
-    renderManualPersonPortal, renderAdminHelperForm, selectStopForMeeting, saveHelperAttendance, manualSaveProgress, manualEndDaySubmit, adminClearTestData,
+    renderManualPersonPortal, renderAdminHelperForm, selectStopForMeeting, saveHelperAttendance, manualSaveProgress, manualEndDaySubmit, saveHelperSales, adminDeleteDayRecord, adminClearTestData,
     helperAddOfficeStop, helperAddRouteStop, openHelperEditStopModal, saveHelperEditedStop, helperRemoveRouteStop,
     helperAutofillClient, handleHelperAttachment, clearHelperAttachment,
     saveHelperMeeting, openHelperEditVisitModal, saveHelperEditedVisit, helperDeleteVisit, saveHelperLeave,

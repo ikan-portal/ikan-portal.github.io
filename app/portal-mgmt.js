@@ -4203,27 +4203,48 @@
       att.insideOffice = Boolean(last.insideOffice);
       att.workLocation = att.endTime ? 'Work Completed' : (last.insideOffice ? 'In office' : 'Field');
     }
+    const isOffPt = p => Boolean(p.insideOffice) || D.distanceMetres(oLat, oLng, Number(p.lat), Number(p.lng)) <= Number(st.settings.geofenceRadiusM || 50) + 15;
+    pts.forEach(p => { p.insideOffice = isOffPt(p); });
+
+    // Build accurate multi-trip Field Trips with exact office departure times & per-trip distance!
     const trips = [];
     let cur = null;
-    pts.forEach(p => {
-      const isOff = Boolean(p.insideOffice) || D.distanceMetres(oLat, oLng, Number(p.lat), Number(p.lng)) <= Number(st.settings.geofenceRadiusM || 50) + 15;
-      p.insideOffice = isOff;
+    let prevTripPt = null;
+    pts.forEach((p, idx) => {
+      const next = pts[idx + 1];
+      const isOff = p.insideOffice;
+      const isExplicitExit = p.eventType === 'exit' || /^Left IKAN Office/i.test(String(p.label || ''));
+      const isImplicitExit = isOff && !cur && next && !next.insideOffice && p.eventType !== 'return' && !/^Returned to IKAN Office/i.test(String(p.label || ''));
+
+      if (!cur && (isExplicitExit || isImplicitExit)) {
+        cur = { tripNumber: trips.length + 1, departTime: (p.t || att.startTime || '09:00').slice(0, 5), returnTime: '', distanceM: 0, durationMins: 0 };
+        trips.push(cur);
+        prevTripPt = p;
+        return;
+      }
       if (!isOff) {
         if (!cur) {
           cur = { tripNumber: trips.length + 1, departTime: (p.t || att.startTime || '09:00').slice(0, 5), returnTime: '', distanceM: 0, durationMins: 0 };
           trips.push(cur);
+          prevTripPt = p;
+        } else {
+          const step = D.distanceMetres(Number(prevTripPt.lat), Number(prevTripPt.lng), Number(p.lat), Number(p.lng));
+          if (step < 120000) cur.distanceM += Math.round(step);
+          prevTripPt = p;
         }
       } else if (cur && !cur.returnTime) {
+        const step = prevTripPt ? D.distanceMetres(Number(prevTripPt.lat), Number(prevTripPt.lng), Number(p.lat), Number(p.lng)) : 0;
+        if (step < 120000) cur.distanceM += Math.round(step);
         cur.returnTime = (p.t || D.nowTimeHm()).slice(0, 5);
         cur.durationMins = D.minsBetween(cur.departTime, cur.returnTime);
         cur = null;
+        prevTripPt = null;
       }
     });
     if (cur && att.endTime && !cur.returnTime) {
       cur.returnTime = att.endTime.slice(0, 5);
       cur.durationMins = D.minsBetween(cur.departTime, cur.returnTime);
     }
-    if (trips.length === 1) trips[0].distanceM = att.travelDistanceM;
     att.fieldTrips = trips;
     att.outsideMinutes = trips.reduce((s, tr) => s + (tr.returnTime ? D.minsBetween(tr.departTime, tr.returnTime) : D.minsBetween(tr.departTime, att.endTime || D.nowTimeHm())), 0);
   }
@@ -4331,20 +4352,20 @@
         </div>
       </form>
 
-      <!-- 2. MANUAL MAP ROUTE BUILDER (SAVED IN DRAFT · LINK MEETINGS DIRECTLY TO ANY STOP + LIVE MAP PREVIEW) -->
+      <!-- 2. MANUAL MAP ROUTE BUILDER (SAVED IN DRAFT · MULTI-TRIP OFFICE EXIT/RETURN + LIVE MAP PREVIEW) -->
       <div class="card mb-16">
-        <div class="between mb-12" style="gap:10px">
+        <div class="between mb-12" style="gap:10px;flex-wrap:wrap">
           <div>
             <h2>2 · Manual Map Route &amp; Stops (${routePts.length} stop${routePts.length === 1 ? '' : 's'}${Number(draftDistKm) > 0 ? ' · ' + draftDistKm + ' km' : ''})</h2>
-            <small>Add all stops (IKAN Office → Stop 1 → Stop 2 → Return to Office). Click <strong>+ Meeting Here</strong> on any stop to attach a meeting at that exact point &amp; time!</small>
+            <small>Pick the Time below, then tap <strong>🚪 Left Office</strong> (go out), <strong>📍 Find &amp; Add Stop</strong>, or <strong>🏢 Returned to Office</strong> — supports multiple field trips per day!</small>
           </div>
           <div class="row" style="gap:6px">
-            <button type="button" class="btn-sm btn-green" onclick="IKAN_MGMT.helperAddOfficeStop('${emp.id}','${D.esc(selDate)}','start')">🏢 + Start at IKAN Office</button>
-            <button type="button" class="btn-sm btn-red" onclick="IKAN_MGMT.helperAddOfficeStop('${emp.id}','${D.esc(selDate)}','end')">🏢 + Return to IKAN Office</button>
+            <button type="button" class="btn-sm btn-green" onclick="IKAN_MGMT.helperAddOfficeStop('${emp.id}','${D.esc(selDate)}','exit')">🚪 Left Office (Go Out)</button>
+            <button type="button" class="btn-sm btn-red" onclick="IKAN_MGMT.helperAddOfficeStop('${emp.id}','${D.esc(selDate)}','return')">🏢 Returned to Office</button>
           </div>
         </div>
 
-        <form class="row mb-12" style="gap:8px;align-items:end;flex-wrap:wrap" onsubmit="IKAN_MGMT.helperAddRouteStop(event,'${emp.id}','${D.esc(selDate)}')">
+        <form id="helper-stop-form" class="row mb-12" style="gap:8px;align-items:end;flex-wrap:wrap" onsubmit="IKAN_MGMT.helperAddRouteStop(event,'${emp.id}','${D.esc(selDate)}')">
           <div class="field" style="width:155px;margin:0">
             <label>Time (Scroll)</label>
             ${renderTimeDropdowns('stop', D.nowTimeHm(), false)}
@@ -4724,12 +4745,16 @@
     const st = D.getState();
     const draft = getManualDraft(empId, dateIso);
     const oLat = Number(st.settings.officeLat || 25.1080264), oLng = Number(st.settings.officeLng || 55.2265437);
-    const t = kind === 'start' ? (draft.startTime || D.nowTimeHm()) : (draft.endTime || D.nowTimeHm());
-    const lbl = kind === 'start' ? 'IKAN Office' : 'Returned to IKAN Office';
-    draft.stops.push({ id: D.uid('stp'), t, lat: oLat, lng: oLng, insideOffice: true, distM: 0, placeName: 'IKAN Office, Dubai', label: lbl });
+    const stopForm = document.getElementById('helper-stop-form');
+    const sfd = stopForm ? Object.fromEntries(new FormData(stopForm).entries()) : {};
+    const pickedT = readTimeDropdowns(sfd, 'stop', '');
+    const isExit = kind === 'exit' || kind === 'start';
+    const t = pickedT || (isExit ? (draft.startTime || D.nowTimeHm()) : (draft.endTime || D.nowTimeHm()));
+    const lbl = isExit ? 'Left IKAN Office' : 'Returned to IKAN Office';
+    draft.stops.push({ id: D.uid('stp'), t, lat: oLat, lng: oLng, insideOffice: true, eventType: isExit ? 'exit' : 'return', distM: 0, placeName: 'IKAN Office, Dubai', label: lbl });
     draft.dirty = true;
     saveManualDraft(empId, dateIso, draft);
-    S.toast(`${lbl} added to Draft route.`);
+    S.toast(`${lbl} (${t}) added to Draft route!`);
     global.IKAN_APP.render();
   }
 
@@ -5178,7 +5203,7 @@
     ];
     const routePoints = draft.stops.map(p => ({
       id: p.id, t: p.t, lat: Number(p.lat), lng: Number(p.lng), acc: 10,
-      insideOffice: Boolean(p.insideOffice), distM: p.distM || 0,
+      insideOffice: Boolean(p.insideOffice), eventType: p.eventType || '', distM: p.distM || 0,
       placeName: p.placeName || '', label: p.label || p.placeName || 'Stop'
     }));
 
@@ -5211,9 +5236,6 @@
       events.push({ time: arrTime || draft.endTime, label: `Meeting report submitted (${visit.companyName})`, mode: 'MANUAL', status: visit.channel, lat, lng });
     });
 
-    events.push({ time: draft.endTime, label: 'End Work', mode: 'MANUAL', status: 'Work Completed' });
-    events.sort((a, b) => String(a.time || '').localeCompare(String(b.time || '')));
-
     st.attendance = st.attendance.filter(a => !(a.salespersonId === empId && a.date === dateIso));
     const att = {
       id: D.uid('att'), salespersonId: empId, date: dateIso,
@@ -5223,6 +5245,16 @@
       routePoints, events, outsideMinutes: 0, travelDistanceM: 0
     };
     recalcHelperRouteStats(att);
+    // Add clean Field Trip departure & return milestones into Unified Activity Timeline
+    (att.fieldTrips || []).forEach(tr => {
+      const tag = `FIELD TRIP ${String(tr.tripNumber).padStart(2, '0')}`;
+      att.events.push({ time: tr.departTime, label: `Left IKAN Office — ${tag}`, mode: 'AUTO', status: 'Field Work' });
+      if (tr.returnTime) {
+        att.events.push({ time: tr.returnTime, label: `Returned to IKAN Office — ${tag} closed`, mode: 'AUTO', status: 'In Office', durationMins: tr.durationMins });
+      }
+    });
+    att.events.push({ time: draft.endTime, label: 'End Work', mode: 'MANUAL', status: 'Work Completed' });
+    att.events.sort((a, b) => String(a.time || '').localeCompare(String(b.time || '')));
     st.attendance.unshift(att);
 
     D.addNotification('management', '', `${emp.name} completed shift (${D.fmtDate(dateIso)})`);

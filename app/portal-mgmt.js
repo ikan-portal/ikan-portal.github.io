@@ -4118,17 +4118,26 @@
     let att = st.attendance.find(a => a.salespersonId === empId && a.date === dateIso);
     if (!att) {
       const sTime = startTime || D.nowTimeHm();
+      const lateMins = D.calcLateMinutes(sTime, st.settings);
       att = {
         id: D.uid('att'), salespersonId: empId, date: dateIso,
-        startTime: sTime, endTime: '', lateMinutes: D.calcLateMinutes(sTime, st.settings),
+        startTime: sTime, endTime: '', lateMinutes: lateMins,
         workLocation: 'In office', insideOffice: true,
         fieldTrips: [], detectedStops: [], personalDeductions: [], routePoints: [],
-        events: [{ time: sTime, label: 'Start Work (Manual Entry)', mode: 'MANUAL', status: 'In Office' }],
+        events: [{ time: sTime, label: 'Start Work' + (lateMins > 0 ? ` (${D.fmtLate(lateMins)} late)` : ' (On time)'), mode: 'MANUAL', status: 'In Office' }],
         outsideMinutes: 0, travelDistanceM: 0
       };
       st.attendance.unshift(att);
     }
     return att;
+  }
+
+  function syncStartEvent(att) {
+    if (!att || !Array.isArray(att.events)) return;
+    const lbl = 'Start Work' + (att.lateMinutes > 0 ? ` (${D.fmtLate(att.lateMinutes)} late)` : ' (On time)');
+    const ev = att.events.find(e => /^Start Work\b/i.test(String(e.label || '')));
+    if (ev) { ev.time = att.startTime; ev.label = lbl; }
+    else att.events.unshift({ time: att.startTime, label: lbl, mode: 'MANUAL', status: 'In Office' });
   }
 
   function recalcHelperRouteStats(att) {
@@ -4529,6 +4538,7 @@
     att.lateMinutes = D.calcLateMinutes(att.startTime, D.getState().settings);
     att.workLocation = att.endTime ? 'Work Completed' : (fd.workLocation || 'In office');
     att.insideOffice = att.workLocation !== 'Field';
+    syncStartEvent(att);
     recalcHelperRouteStats(att);
     D.saveState(`Updated attendance for ${emp ? emp.name : empId} (${dateIso}: ${startT}${endT ? '–' + endT : ''})`, manualActorLabel(empId));
     S.toast(`Attendance saved for ${emp ? emp.name : empId} (${D.fmtDate(dateIso)}).`);
@@ -4546,9 +4556,9 @@
     att.insideOffice = true;
     const oLat = Number(st.settings.officeLat || 25.1080264), oLng = Number(st.settings.officeLng || 55.2265437);
     if ((att.routePoints || []).length) {
-      att.routePoints.push({ t, lat: oLat, lng: oLng, acc: 5, insideOffice: true, distM: 0, placeName: 'IKAN Office, Dubai', label: 'Reached Office — End Work' });
+      att.routePoints.push({ t, lat: oLat, lng: oLng, acc: 5, insideOffice: true, distM: 0, placeName: 'IKAN Office, Dubai', label: 'Returned to IKAN Office' });
     }
-    att.events.push({ time: t, label: 'End Work — Reached Office', mode: 'MANUAL', status: 'Work Completed' });
+    att.events.push({ time: t, label: 'End Work', mode: 'MANUAL', status: 'Work Completed' });
     recalcHelperRouteStats(att);
     D.saveState(`Ended work for ${emp ? emp.name : empId} at ${t}`, manualActorLabel(empId));
     S.toast(`${emp ? emp.name : empId} marked End Work at ${t} — updated on Management Dashboard!`);
@@ -4562,10 +4572,10 @@
     const t = D.nowTimeHm();
     const att = ensureHelperAttendance(empId, dateIso, kind === 'start' ? t : '07:00');
     const oLat = Number(st.settings.officeLat || 25.1080264), oLng = Number(st.settings.officeLng || 55.2265437);
-    const lbl = kind === 'start' ? 'Start Work — IKAN Office' : 'Returned to IKAN Office';
+    const lbl = kind === 'start' ? 'IKAN Office' : 'Returned to IKAN Office';
     att.routePoints = att.routePoints || [];
     att.routePoints.push({ t, lat: oLat, lng: oLng, acc: 5, insideOffice: true, distM: 0, placeName: 'IKAN Office, Dubai', label: lbl });
-    att.events.push({ time: t, label: lbl, mode: 'MANUAL', status: 'In Office' });
+    if (kind !== 'start') att.events.push({ time: t, label: lbl, mode: 'AUTO', status: 'In Office' });
     recalcHelperRouteStats(att);
     D.saveState(`Added ${lbl} for ${emp ? emp.name : empId} (${dateIso})`, manualActorLabel(empId));
     S.toast(`${lbl} added to route.`);
@@ -4904,6 +4914,7 @@
     att.lateMinutes = D.calcLateMinutes(att.startTime, st.settings);
     att.workLocation = endDay || endT ? 'Work Completed' : (afd.workLocation || 'In office');
     att.insideOffice = att.workLocation !== 'Field';
+    syncStartEvent(att);
 
     // 2. If user typed meeting details in Section 3, save that visit automatically too!
     let savedVisitName = '';
@@ -4944,10 +4955,10 @@
       const oLat = Number(st.settings.officeLat || 25.1080264), oLng = Number(st.settings.officeLng || 55.2265437);
       const pts = att.routePoints || [];
       if (pts.length && !pts[pts.length - 1].insideOffice) {
-        pts.push({ t: endT, lat: oLat, lng: oLng, acc: 5, insideOffice: true, distM: 0, placeName: 'IKAN Office, Dubai', label: 'Returned to IKAN Office — End Trip' });
+        pts.push({ t: endT, lat: oLat, lng: oLng, acc: 5, insideOffice: true, distM: 0, placeName: 'IKAN Office, Dubai', label: 'Returned to IKAN Office' });
       }
-      att.events.push({ time: endT, label: 'End Trip & Work Completed', mode: 'MANUAL', status: 'Work Completed' });
-      D.addNotification('management', '', `${emp.name} completed shift & ended trip (${D.fmtDate(dateIso)})`);
+      att.events.push({ time: endT, label: 'End Work', mode: 'MANUAL', status: 'Work Completed' });
+      D.addNotification('management', '', `${emp.name} completed shift (${D.fmtDate(dateIso)})`);
     }
 
     recalcHelperRouteStats(att);

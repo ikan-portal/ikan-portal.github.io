@@ -204,7 +204,7 @@
             <div class="logo-box" style="padding:5px 9px">${S.logoHtml(22)}</div>
             <div style="min-width:0">
               <strong style="display:block;color:#fff;font-size:14px">${D.esc(portalTitle)}</strong>
-              <small style="color:#86a6c7;font-size:11px">IKAN Workspace</small>
+              <small style="color:#86a6c7;font-size:11px">${D.IS_PRACTICE ? 'Training / Practice Only' : 'IKAN Workspace'}</small>
             </div>
           </div>
 
@@ -233,9 +233,12 @@
           </div>
 
           <div class="topbar-meta">
-            <span class="topbar-pill hide-mobile">${st.settings.appsScriptUrl ? (st.syncPending ? 'Offline' : 'Cloud Synced') : 'Local'}</span>
+            ${D.IS_PRACTICE
+              ? `<span class="topbar-pill hide-mobile" style="background:#f3e8ff;color:#6b21a8;border:1px solid #d8b4fe;font-weight:700">Practice Mode (Separate)</span>`
+              : `<span class="topbar-pill hide-mobile">${st.settings.appsScriptUrl ? (st.syncPending ? 'Offline' : 'Cloud Synced') : 'Local'}</span>`}
+            ${(D.IS_PRACTICE && D.PORTAL_MODE === 'management') ? `<button type="button" class="topbar-btn" style="background:#dc2626;color:#fff;border-color:#dc2626;font-weight:700" onclick="IKAN_MGMT.clearPracticeData()">🧹 Clear Practice Data</button>` : ''}
             ${(CTX.user.role === 'salesperson' || CTX.user.role === 'manual_helper' || D.PORTAL_MODE === 'sales' || D.PORTAL_MODE === 'manual') ? '' : `<button type="button" class="topbar-btn" onclick="IKAN_APP.openNotifications()">Alerts (${alerts.length})</button>`}
-            ${(DIRECT_SALES_USER || DIRECT_ADMIN_USER || DIRECT_MANUAL_USER) ? '' : '<button type="button" class="topbar-btn" onclick="IKAN_APP.logout()">Sign Out</button>'}
+            ${(DIRECT_SALES_USER || DIRECT_ADMIN_USER || DIRECT_MANUAL_USER || D.IS_PRACTICE) ? '' : '<button type="button" class="topbar-btn" onclick="IKAN_APP.logout()">Sign Out</button>'}
           </div>
         </header>
 

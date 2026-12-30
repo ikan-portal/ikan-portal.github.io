@@ -2,10 +2,11 @@
 (function (global) {
   'use strict';
 
-  const STORAGE_KEY = 'ikan_portal_master_state_v4';
-  try { localStorage.removeItem('ikan_portal_master_state_v3'); } catch {}
+  const IS_PRACTICE = Boolean(global.__IKAN_PRACTICE_MODE__);
+  const STORAGE_KEY = IS_PRACTICE ? 'ikan_portal_training_state_v1' : 'ikan_portal_master_state_v4';
+  if (!IS_PRACTICE) { try { localStorage.removeItem('ikan_portal_master_state_v3'); } catch {} }
   const PORTAL_MODE = global.__IKAN_PORTAL_MODE__ || 'sales'; // 'sales' | 'management' | 'accounts' | 'tv'
-  const SESSION_KEY = 'ikan_portal_session_v3_' + PORTAL_MODE;
+  const SESSION_KEY = (IS_PRACTICE ? 'ikan_portal_training_session_v1_' : 'ikan_portal_session_v3_') + PORTAL_MODE;
 
   const ASSETS = global.__IKAN_ASSETS__ || {};
   const SEED_VISITS = Array.isArray(global.__IKAN_VISITS__) ? global.__IKAN_VISITS__ : [];
@@ -459,6 +460,9 @@
     if (DEMO_MODE) return;
     try { localStorage.setItem(STORAGE_KEY, JSON.stringify(STATE)); } catch (e) { console.warn(e); }
 
+    // Practice/Training mode is 100% isolated — NEVER writes to the live Google Sheet
+    if (IS_PRACTICE) return;
+
     if (STATE.settings.appsScriptUrl && STATE.settings.autoSyncEnabled) {
       if (navigator.onLine === false) {
         STATE.syncPending = true;
@@ -470,6 +474,7 @@
   }
 
   async function pushSyncPayload(isAdminOverwrite) {
+    if (IS_PRACTICE) return { ok: true, message: 'Practice mode (100% separate from live cloud).' };
     if (DEMO_MODE) return { ok: true, message: 'Demo Mode active (cloud sync paused).' };
     const url = (STATE.settings.appsScriptUrl || '').trim();
     if (!url) return { ok: false, message: 'Cloud URL not yet configured.' };
@@ -496,6 +501,7 @@
 
   let LAST_SIG = '';
   async function pullSyncPayload(silent) {
+    if (IS_PRACTICE) return { ok: true, message: 'Practice mode (100% separate from live cloud).' };
     if (DEMO_MODE) return { ok: true, message: 'Demo Mode active.' };
     const url = (STATE.settings.appsScriptUrl || '').trim();
     if (!url) return { ok: false, message: 'Cloud URL not configured.' };
@@ -538,6 +544,7 @@
   }
 
   global.addEventListener && global.addEventListener('online', () => {
+    if (IS_PRACTICE) return;
     if (STATE.settings.appsScriptUrl && STATE.settings.autoSyncEnabled) {
       if (STATE.syncPending) void pushSyncPayload(false);
       else void pullSyncPayload(true);
@@ -757,17 +764,22 @@
 
   function enterDemoMode() {}
   function exitDemoMode() {}
+  function resetPracticeState() {
+    if (!IS_PRACTICE) return;
+    STATE = createDefaultState();
+    try { localStorage.setItem(STORAGE_KEY, JSON.stringify(STATE)); } catch {}
+  }
 
-  if (STATE.settings.appsScriptUrl && STATE.settings.autoSyncEnabled) {
+  if (!IS_PRACTICE && STATE.settings.appsScriptUrl && STATE.settings.autoSyncEnabled) {
     setTimeout(() => { void pullSyncPayload(true); }, 300);
     setInterval(() => { if (document.visibilityState === 'visible') void pullSyncPayload(true); }, 45000);
   }
 
   global.IKAN_DATA = {
-    PORTAL_MODE, ASSETS, MANAGEMENT_USERS, ACCOUNTS_USERS, SUPPORTED_YEARS, MONTHS, MONTHS_FULL, NON_PHYSICAL_TYPES, PAYMENT_TERMS,
+    PORTAL_MODE, IS_PRACTICE, ASSETS, MANAGEMENT_USERS, ACCOUNTS_USERS, SUPPORTED_YEARS, MONTHS, MONTHS_FULL, NON_PHYSICAL_TYPES, PAYMENT_TERMS,
     getState: () => STATE,
     isDemoMode: () => false,
-    enterDemoMode, exitDemoMode,
+    enterDemoMode, exitDemoMode, resetPracticeState,
     getActiveEmployees, getAllEmployees,
     saveState, pushSyncPayload, pullSyncPayload,
     authenticate, saveSession, loadSession,

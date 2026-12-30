@@ -56,7 +56,17 @@
     const focusId = dashFocus !== 'all' && activeEmps.some(e => e.id === dashFocus) ? dashFocus : (ctx.dashRep && activeEmps.some(e => e.id === ctx.dashRep) ? ctx.dashRep : activeEmps[0].id);
 
     // Top 1-Click Selector Bar: All Team | Adil | Ajay | Jenny
-    const selectorBar = `
+    const practiceBanner = D.IS_PRACTICE ? `
+      <div class="card mb-16" style="padding:12px 16px;background:#faf5ff;border:1.5px solid #c084fc">
+        <div class="between" style="gap:10px;flex-wrap:wrap">
+          <div style="font-size:13px;color:#581c87">
+            <strong>🧪 TRAINING / PRACTICE DASHBOARD (100% Separate)</strong> — Test data published from the Training Salesperson links appears here ONLY. It <strong>NEVER</strong> affects the Original Live Links, Live Manual Links, Live Management Dashboard, or Live Google Sheet.
+          </div>
+          <button type="button" class="btn-sm btn-red" onclick="IKAN_MGMT.clearPracticeData()">🧹 Clear Practice Data</button>
+        </div>
+      </div>
+    ` : '';
+    const selectorBar = practiceBanner + `
       <div class="card mb-16" style="padding:12px 16px">
         <div class="between" style="gap:10px">
           <div class="row" style="gap:8px">
@@ -4037,7 +4047,7 @@
   // Editable Scroll-Down Times, Editable Route Stops + Live Map Preview, Route-Linked Meetings (+ Attachment),
   // Apply-Only Leave (2025-2030, NO Edit/Delete), NO Sales Performance
   // =========================================================
-  const MANUAL_DRAFT_KEY = 'ikan_manual_drafts_v1';
+  const MANUAL_DRAFT_KEY = D.IS_PRACTICE ? 'ikan_training_manual_drafts_v1' : 'ikan_manual_drafts_v1';
   let HELPER_ATTACHMENT = null;
   let HELPER_SELECTED_STOP_ID = '';
 
@@ -4282,6 +4292,15 @@
       : `<span class="badge badge-amber">🟡 DRAFT — Hidden from Management until End Trip</span>`;
 
     return `
+      ${D.IS_PRACTICE ? `
+      <div class="card mb-16" style="padding:12px 16px;background:#faf5ff;border:1.5px solid #c084fc">
+        <div class="between" style="gap:10px;flex-wrap:wrap">
+          <div style="font-size:13px;color:#581c87">
+            <strong>🧪 TRAINING / PRACTICE FORM (100% Separate)</strong> — Anything you enter or publish here goes ONLY to the <strong>Training Management Dashboard</strong> on this browser. It will <strong>NEVER</strong> affect the live portal or live Google Sheet!
+          </div>
+        </div>
+      </div>
+      ` : ''}
       <!-- Top Header Banner -->
       <div class="card card-dark between mb-16" style="gap:12px">
         <div class="row" style="gap:12px">
@@ -4328,7 +4347,7 @@
           </div>
           ${!isStandalone ? `<button type="button" class="btn-sm btn-red" onclick="IKAN_MGMT.adminDeleteDayRecord('${emp.id}','${D.esc(selDate)}')">🗑 Delete Day Shift &amp; Draft</button>` : ''}
         </div>
-        <div class="grid-form">
+        <div class="grid-form" style="grid-template-columns:repeat(auto-fit,minmax(200px,1fr))">
           <div class="field">
             <label>Start Time (Scroll Hour : Min)</label>
             ${renderTimeDropdowns('start', draft.startTime || '07:00', false)}
@@ -4336,14 +4355,6 @@
           <div class="field">
             <label>End Time (Scroll Hour : Min)</label>
             ${renderTimeDropdowns('end', draft.endTime || '', true)}
-          </div>
-          <div class="field">
-            <label>Work Status</label>
-            <select name="workLocation">
-              <option ${draft.workLocation === 'In office' ? 'selected' : ''}>In office</option>
-              <option ${draft.workLocation === 'Field' ? 'selected' : ''}>Field</option>
-              <option ${draft.workLocation === 'Work Completed' ? 'selected' : ''}>Work Completed</option>
-            </select>
           </div>
           <div class="field" style="justify-content:end">
             <label>&nbsp;</label>
@@ -5338,8 +5349,17 @@
     global.IKAN_APP.render();
   }
 
+  function clearPracticeData() {
+    if (!D.IS_PRACTICE) return;
+    if (!confirm('Clear ALL Practice / Training entries (Attendance, Routes, Test Visits, Leaves, Tasks, Chats)?\n\nThis ONLY resets the Training Dashboard — Live Portal & Google Sheet are completely untouched.')) return;
+    try { localStorage.removeItem(MANUAL_DRAFT_KEY); } catch {}
+    D.resetPracticeState();
+    S.toast('✅ Training Dashboard cleared! Live portal & Google Sheet were NOT touched.');
+    global.IKAN_APP.render();
+  }
+
   global.IKAN_MGMT = {
-    renderManualPersonPortal, renderAdminHelperForm, selectStopForMeeting, saveHelperAttendance, manualSaveProgress, manualEndDaySubmit, saveHelperSales, adminDeleteDayRecord, adminClearTestData,
+    renderManualPersonPortal, renderAdminHelperForm, selectStopForMeeting, saveHelperAttendance, manualSaveProgress, manualEndDaySubmit, saveHelperSales, adminDeleteDayRecord, adminClearTestData, clearPracticeData,
     helperAddOfficeStop, helperAddRouteStop, openHelperEditStopModal, saveHelperEditedStop, helperRemoveRouteStop,
     helperAutofillClient, handleHelperAttachment, clearHelperAttachment,
     saveHelperMeeting, openHelperEditVisitModal, saveHelperEditedVisit, helperDeleteVisit, saveHelperLeave,

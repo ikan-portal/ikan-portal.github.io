@@ -742,7 +742,12 @@
     const baseTrail = savedPts.length ? savedPts : dayLogs;
     // Only include visit stops on dates that actually have a live Start Work / GPS session (keep map 100% pure for historical visit-only dates)
     const activeDayVisits = (att || baseTrail.length) ? dayVisits : [];
-    const combinedRaw = [...baseTrail, ...activeDayVisits].filter(p => !isNaN(p.lat) && !isNaN(p.lng));
+    // If a meeting is linked to a route stop at the same time & spot, keep the Visit pin (no duplicate stacked pins)
+    const baseTrailFiltered = baseTrail.filter(p => !activeDayVisits.some(v =>
+      String(v.time || '').slice(0, 5) === String(p.time || '').slice(0, 5) &&
+      D.distanceMetres(v.lat, v.lng, p.lat, p.lng) < 40
+    ));
+    const combinedRaw = [...baseTrailFiltered, ...activeDayVisits].filter(p => !isNaN(p.lat) && !isNaN(p.lng));
     combinedRaw.sort((a, b) => String(a.time || '').localeCompare(String(b.time || '')));
 
     // Filter out single low-accuracy teleport spikes (e.g. desktop Wi-Fi ±100m ping mixed with phone ±5m GPS)
@@ -2492,6 +2497,7 @@
             <button type="button" onclick="IKAN_MGMT.manualCloudPull()">Pull Cloud → Local</button>
             <button type="button" onclick="IKAN_MGMT.downloadBackupJson()">Export JSON Backup</button>
             <label class="btn-sm" style="border:1px solid var(--border);background:#fff;cursor:pointer;display:inline-flex;align-items:center">Import JSON Backup<input type="file" accept=".json" style="display:none" onchange="IKAN_MGMT.importBackupJson(this.files[0])"></label>
+            <button type="button" class="btn-red" onclick="IKAN_MGMT.adminClearTestData()">🧹 Clear Test Data (Keep Visit Reports)</button>
           </div>
           <small style="display:block;margin-top:10px">Last sync: <strong>${D.esc(st.lastSyncAt || 'Not synced yet')}</strong>${st.lastSyncError ? ' · ' + D.esc(st.lastSyncError) : ''}</small>
         </form>
@@ -4027,10 +4033,13 @@
   // =========================================================
   // STANDALONE PER-PERSON MANUAL ENTRY PORTALS (/adil-manual/, /ajay-manual/, /jenny-manual/)
   // + ADMIN QUICK MANUAL ENTRY FORM
-  // Editable Attendance (Scroll-Down Time), Editable Map Route (+ Live Map Preview),
-  // Editable Meeting Report (+ Attachment), Apply-Only Leave (2025-2030, NO Edit/Delete), NO Sales Performance
+  // Private Draft Mode (Hidden from Management until "End Trip & Publish to Management Dashboard")
+  // Editable Scroll-Down Times, Editable Route Stops + Live Map Preview, Route-Linked Meetings (+ Attachment),
+  // Apply-Only Leave (2025-2030, NO Edit/Delete), NO Sales Performance
   // =========================================================
+  const MANUAL_DRAFT_KEY = 'ikan_manual_drafts_v1';
   let HELPER_ATTACHMENT = null;
+  let HELPER_SELECTED_STOP_ID = '';
 
   function isManualAllowed(empId) {
     const u = global.IKAN_APP && global.IKAN_APP.getUser();
@@ -4044,6 +4053,61 @@
     if (u && u.role === 'admin') return 'admin';
     const emp = D.getAllEmployees().find(e => e.id === empId);
     return emp ? emp.name : (u ? u.name : 'Manual');
+  }
+
+  function loadAllManualDrafts() {
+    try { return JSON.parse(localStorage.getItem(MANUAL_DRAFT_KEY) || '{}') || {}; } catch { return {}; }
+  }
+  function saveAllManualDrafts(map) {
+    try { localStorage.setItem(MANUAL_DRAFT_KEY, JSON.stringify(map || {})); } catch {}
+  }
+
+  function getManualDraft(empId, dateIso) {
+    const key = `${empId}|${dateIso}`;
+    const all = loadAllManualDrafts();
+    if (all[key]) return all[key];
+    // If already published on Management for this date, load as clean published view so user can review/edit & re-publish
+    const st = D.getState();
+    const att = st.attendance.find(a => a.salespersonId === empId && a.date === dateIso);
+    const visits = st.visits.filter(v => v.salespersonId === empId && v.date === dateIso);
+    if (att || visits.length) {
+      const stops = ((att && att.routePoints) || []).map((p, i) => ({
+        id: p.id || `stp-${i}-${Date.now()}`, t: p.t || '09:00', lat: Number(p.lat), lng: Number(p.lng),
+        insideOffice: Boolean(p.insideOffice), distM: p.distM || 0, placeName: p.placeName || '', label: p.label || p.placeName || 'Stop'
+      }));
+      const meetings = visits.map(v => {
+        const matched = stops.find(s => v.latitude && v.longitude && String(s.t || '').slice(0, 5) === String(v.arrivalTime || '').slice(0, 5) && D.distanceMetres(s.lat, s.lng, Number(v.latitude), Number(v.longitude)) < 60);
+        return {
+          id: v.recordId, linkedStopId: matched ? matched.id : '',
+          companyName: v.companyName || '', companyType: v.companyType || '',
+          personName: v.personName || '', designation: v.designation || '',
+          countryCode: v.countryCode || '+971', contactNumber: v.contactNumber || '', emailId: v.emailId || '',
+          meetingType: v.meetingType || 'Existing Customer Meeting',
+          description: v.description || '', attachment: v.attachment || null,
+          attachmentNote: v.attachmentNote || '', remarks: v.remarks || ''
+        };
+      });
+      return {
+        empId, date: dateIso,
+        startTime: (att && att.startTime) || '07:00',
+        endTime: (att && att.endTime) || '',
+        workLocation: (att && att.workLocation) || 'In office',
+        stops, meetings, dirty: false, publishedAt: 'Live on Management Dashboard'
+      };
+    }
+    return {
+      empId, date: dateIso,
+      startTime: '07:00', endTime: '', workLocation: 'In office',
+      stops: [], meetings: [], dirty: false, publishedAt: ''
+    };
+  }
+
+  function saveManualDraft(empId, dateIso, draft) {
+    const key = `${empId}|${dateIso}`;
+    const all = loadAllManualDrafts();
+    draft.stops = (draft.stops || []).slice().sort((a, b) => String(a.t || '').localeCompare(String(b.t || '')));
+    all[key] = draft;
+    saveAllManualDrafts(all);
   }
 
   function parseCoordsOrUrl(text) {
@@ -4113,31 +4177,13 @@
     return `${y}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
   }
 
-  function ensureHelperAttendance(empId, dateIso, startTime) {
-    const st = D.getState();
-    let att = st.attendance.find(a => a.salespersonId === empId && a.date === dateIso);
-    if (!att) {
-      const sTime = startTime || D.nowTimeHm();
-      const lateMins = D.calcLateMinutes(sTime, st.settings);
-      att = {
-        id: D.uid('att'), salespersonId: empId, date: dateIso,
-        startTime: sTime, endTime: '', lateMinutes: lateMins,
-        workLocation: 'In office', insideOffice: true,
-        fieldTrips: [], detectedStops: [], personalDeductions: [], routePoints: [],
-        events: [{ time: sTime, label: 'Start Work' + (lateMins > 0 ? ` (${D.fmtLate(lateMins)} late)` : ' (On time)'), mode: 'MANUAL', status: 'In Office' }],
-        outsideMinutes: 0, travelDistanceM: 0
-      };
-      st.attendance.unshift(att);
+  function calcStopsDistanceM(stops) {
+    let totalM = 0;
+    for (let i = 1; i < (stops || []).length; i++) {
+      const d = D.distanceMetres(Number(stops[i - 1].lat), Number(stops[i - 1].lng), Number(stops[i].lat), Number(stops[i].lng));
+      if (d < 120000) totalM += d;
     }
-    return att;
-  }
-
-  function syncStartEvent(att) {
-    if (!att || !Array.isArray(att.events)) return;
-    const lbl = 'Start Work' + (att.lateMinutes > 0 ? ` (${D.fmtLate(att.lateMinutes)} late)` : ' (On time)');
-    const ev = att.events.find(e => /^Start Work\b/i.test(String(e.label || '')));
-    if (ev) { ev.time = att.startTime; ev.label = lbl; }
-    else att.events.unshift({ time: att.startTime, label: lbl, mode: 'MANUAL', status: 'In Office' });
+    return Math.round(totalM);
   }
 
   function recalcHelperRouteStats(att) {
@@ -4147,12 +4193,7 @@
     const oLng = Number(st.settings.officeLng || 55.2265437);
     const pts = (att.routePoints || []).slice().sort((a, b) => String(a.t || '').localeCompare(String(b.t || '')));
     att.routePoints = pts;
-    let totalM = 0;
-    for (let i = 1; i < pts.length; i++) {
-      const d = D.distanceMetres(Number(pts[i - 1].lat), Number(pts[i - 1].lng), Number(pts[i].lat), Number(pts[i].lng));
-      if (d < 120000) totalM += d;
-    }
-    att.travelDistanceM = Math.round(totalM);
+    att.travelDistanceM = calcStopsDistanceM(pts);
     if (pts.length) {
       const last = pts[pts.length - 1];
       att.lastLat = Number(last.lat).toFixed(6);
@@ -4192,18 +4233,32 @@
     const emps = D.getActiveEmployees();
     const emp = emps.find(e => e.id === empId) || emps[0];
     const selDate = ctx.helperDate || D.todayIso();
-    const att = st.attendance.find(a => a.salespersonId === emp.id && a.date === selDate) || null;
-    const routePts = att ? (att.routePoints || []) : [];
-    const dayVisits = st.visits.filter(v => v.salespersonId === emp.id && v.date === selDate);
+    const draft = getManualDraft(emp.id, selDate);
+    const routePts = draft.stops || [];
+    const draftMeetings = draft.meetings || [];
+    const draftDistKm = (calcStopsDistanceM(routePts) / 1000).toFixed(2);
     const empLeaves = st.leaveRequests.filter(r => r.salespersonId === emp.id);
     const companyTypes = st.settings.companyTypes || [];
     const mtgGroups = st.settings.meetingCategories || [];
     const customers = st.customers || [];
-    const mapPins = routePts.map((pt, idx) => ({
-      lat: Number(pt.lat), lng: Number(pt.lng),
-      label: `${pt.t ? pt.t + ' · ' : ''}${pt.label || pt.placeName || 'Stop'}`,
-      color: pt.insideOffice ? '#15803d' : (idx === routePts.length - 1 ? '#ca1933' : '#2563eb')
-    }));
+
+    // Build chronological preview map pins — upgrade any stop that has a linked Meeting into a Visit pin!
+    const mapPins = routePts.map((pt, idx) => {
+      const linked = draftMeetings.filter(m => m.linkedStopId === pt.id);
+      const lbl = linked.length
+        ? `${pt.t ? pt.t + ' · ' : ''}Visit: ${linked.map(m => m.companyName || 'Meeting').join(' / ')}`
+        : `${pt.t ? pt.t + ' · ' : ''}${pt.label || pt.placeName || 'Stop'}`;
+      return {
+        lat: Number(pt.lat), lng: Number(pt.lng), label: lbl,
+        color: linked.length ? '#2563eb' : (pt.insideOffice ? '#15803d' : (idx === routePts.length - 1 ? '#ca1933' : '#0f766e'))
+      };
+    });
+
+    const hasDraftChanges = Boolean(draft.dirty);
+    const isPublished = Boolean(draft.publishedAt) && !hasDraftChanges;
+    const statusBadgeHtml = isPublished
+      ? `<span class="badge badge-green">✅ Published on Management Dashboard</span>`
+      : `<span class="badge badge-amber">🟡 DRAFT — Hidden from Management until End Trip</span>`;
 
     return `
       <!-- Top Header Banner -->
@@ -4212,7 +4267,7 @@
           ${S.avatarHtml(emp.id, 'avatar-lg')}
           <div>
             <h2 style="font-size:21px;margin:0">${D.esc(emp.name.toUpperCase())} — Manual Daily Entry &amp; Route Form</h2>
-            <small>Fill Attendance, Map Route Stops, Meeting Reports &amp; Leave — updates main Management Dashboard automatically</small>
+            <small>Build your full day in private Draft — nothing appears on Management Dashboard until you press <strong>End Trip &amp; Publish</strong></small>
           </div>
         </div>
         ${!isStandalone ? `
@@ -4223,65 +4278,64 @@
               </button>
             `).join('')}
           </div>
-        ` : `<span class="badge ${att ? (att.endTime ? 'badge-slate' : 'badge-green') : 'badge-amber'}">${att ? (att.endTime ? `Completed ${att.startTime}–${att.endTime}` : `Active since ${att.startTime}`) : 'Not Started'}</span>`}
+        ` : statusBadgeHtml}
       </div>
 
-      <!-- Working Date Bar -->
-      <div class="card mb-16" style="padding:12px 16px">
-        <div class="between" style="gap:10px">
+      <!-- Working Date & Draft Status Bar -->
+      <div class="card mb-16" style="padding:12px 16px;background:${isPublished ? '#f0fdf4' : '#fffbeb'};border-color:${isPublished ? '#86efac' : '#fcd34d'}">
+        <div class="between" style="gap:10px;flex-wrap:wrap">
           <div class="row" style="gap:10px">
             <label style="font-size:13px;font-weight:700;color:var(--navy-900)">Working Date:</label>
             <input type="date" value="${D.esc(selDate)}" min="2025-01-01" max="2030-12-31" onchange="IKAN_APP.setFilter('helperDate', this.value)" style="width:auto">
-            <span class="badge ${att ? (att.endTime ? 'badge-slate' : 'badge-green') : 'badge-amber'}">${att ? (att.endTime ? `Shift ${att.startTime} – ${att.endTime}` : `Active since ${att.startTime}`) : 'No shift saved yet'}</span>
+            ${statusBadgeHtml}
           </div>
           ${!isStandalone ? `
             <div class="row" style="gap:6px">
               <button type="button" class="btn-sm" onclick="IKAN_APP.setFilter('liveEmpFilter','${emp.id}');IKAN_MGMT.selectTravelCalDate('liveDate','liveCalYm','${selDate}');IKAN_APP.nav('live')">View ${D.esc(emp.name)} on Map →</button>
               <button type="button" class="btn-sm btn-primary" onclick="IKAN_APP.setFilter('dashFocus','${emp.id}');IKAN_APP.nav('overview')">View ${D.esc(emp.name)} Dashboard →</button>
             </div>
-          ` : `<small class="muted">All entries sync live to Management Dashboard</small>`}
+          ` : `<small style="color:#78350f;font-weight:600">${isPublished ? 'Published to Management Dashboard (any new edit becomes a Draft until re-published)' : 'Private Draft — Management Dashboard will NOT update until you tap End Trip & Publish below'}</small>`}
         </div>
       </div>
 
-      <!-- 1. ATTENDANCE & SHIFT (SCROLL-DOWN START TIME & END TIME — FULLY EDITABLE) -->
+      <!-- 1. ATTENDANCE & SHIFT (SCROLL-DOWN START TIME & END TIME — SAVED IN DRAFT) -->
       <form class="card mb-16" id="helper-att-form" onsubmit="IKAN_MGMT.saveHelperAttendance(event,'${emp.id}','${D.esc(selDate)}')">
         <div class="between mb-12" style="gap:10px">
           <div>
             <h2>1 · Attendance &amp; Shift (${D.esc(emp.name)} · ${D.fmtDate(selDate)})</h2>
-            <small>Scroll to choose Start Time &amp; End Time — edit anytime, updates main Management Dashboard instantly</small>
+            <small>Scroll to set Start Time &amp; End Time — saves in Draft until you tap <strong>End Trip &amp; Publish</strong> in the evening</small>
           </div>
-          <button type="button" class="btn-sm btn-red" onclick="IKAN_MGMT.helperEndWorkNow('${emp.id}','${D.esc(selDate)}')">🏁 Reached Office — End Work Now</button>
         </div>
         <div class="grid-form">
           <div class="field">
             <label>Start Time (Scroll Hour : Min)</label>
-            ${renderTimeDropdowns('start', (att && att.startTime) || '07:00', false)}
+            ${renderTimeDropdowns('start', draft.startTime || '07:00', false)}
           </div>
           <div class="field">
             <label>End Time (Scroll Hour : Min)</label>
-            ${renderTimeDropdowns('end', (att && att.endTime) || '', true)}
+            ${renderTimeDropdowns('end', draft.endTime || '', true)}
           </div>
           <div class="field">
             <label>Work Status</label>
             <select name="workLocation">
-              <option ${att && att.workLocation === 'In office' ? 'selected' : ''}>In office</option>
-              <option ${att && att.workLocation === 'Field' ? 'selected' : ''}>Field</option>
-              <option ${att && att.workLocation === 'Work Completed' ? 'selected' : ''}>Work Completed</option>
+              <option ${draft.workLocation === 'In office' ? 'selected' : ''}>In office</option>
+              <option ${draft.workLocation === 'Field' ? 'selected' : ''}>Field</option>
+              <option ${draft.workLocation === 'Work Completed' ? 'selected' : ''}>Work Completed</option>
             </select>
           </div>
           <div class="field" style="justify-content:end">
             <label>&nbsp;</label>
-            <button type="submit" class="btn-green">Save Attendance</button>
+            <button type="submit" class="btn-primary">💾 Save Draft Time</button>
           </div>
         </div>
       </form>
 
-      <!-- 2. MANUAL MAP ROUTE BUILDER (IKAN -> STOP 1 -> STOP 2 -> OFFICE · EVERY STOP EDITABLE + LIVE MAP PREVIEW) -->
+      <!-- 2. MANUAL MAP ROUTE BUILDER (SAVED IN DRAFT · LINK MEETINGS DIRECTLY TO ANY STOP + LIVE MAP PREVIEW) -->
       <div class="card mb-16">
         <div class="between mb-12" style="gap:10px">
           <div>
-            <h2>2 · Manual Map Route &amp; Stops (${routePts.length} stop${routePts.length === 1 ? '' : 's'}${att && att.travelDistanceM ? ' · ' + (att.travelDistanceM / 1000).toFixed(2) + ' km' : ''})</h2>
-            <small>Build the exact route (e.g., IKAN Office → Business Bay → Sharjah → Back to Office) — click <strong>Edit</strong> on any stop anytime</small>
+            <h2>2 · Manual Map Route &amp; Stops (${routePts.length} stop${routePts.length === 1 ? '' : 's'}${Number(draftDistKm) > 0 ? ' · ' + draftDistKm + ' km' : ''})</h2>
+            <small>Add all stops (IKAN Office → Stop 1 → Stop 2 → Return to Office). Click <strong>+ Meeting Here</strong> on any stop to attach a meeting at that exact point &amp; time!</small>
           </div>
           <div class="row" style="gap:6px">
             <button type="button" class="btn-sm btn-green" onclick="IKAN_MGMT.helperAddOfficeStop('${emp.id}','${D.esc(selDate)}','start')">🏢 + Start at IKAN Office</button>
@@ -4307,41 +4361,57 @@
 
         ${routePts.length ? `
           <div class="timeline mb-12">
-            ${routePts.map((pt, idx) => `
-              <div class="timeline-row">
-                <span class="timeline-time">${D.esc(pt.t || '#' + (idx + 1))}</span>
-                <span class="dot ${pt.insideOffice ? 'dot-green' : 'dot-blue'}"></span>
-                <div>
-                  <strong>${D.esc(pt.label || pt.placeName || 'Stop')}</strong>
-                  <small style="display:block">${D.esc(pt.placeName || '')} (${Number(pt.lat).toFixed(5)}, ${Number(pt.lng).toFixed(5)})</small>
+            ${routePts.map((pt, idx) => {
+              const linked = draftMeetings.filter(m => m.linkedStopId === pt.id);
+              return `
+                <div class="timeline-row">
+                  <span class="timeline-time">${D.esc(pt.t || '#' + (idx + 1))}</span>
+                  <span class="dot ${linked.length ? 'dot-blue' : (pt.insideOffice ? 'dot-green' : 'dot-amber')}"></span>
+                  <div>
+                    <strong>Stop ${idx + 1} · ${D.esc(pt.label || pt.placeName || 'Stop')}</strong>
+                    ${linked.map(m => ` <span class="badge badge-green">✅ Meeting: ${D.esc(m.companyName || 'Visit')}</span>`).join('')}
+                    <small style="display:block">${D.esc(pt.placeName || '')} (${Number(pt.lat).toFixed(5)}, ${Number(pt.lng).toFixed(5)})</small>
+                  </div>
+                  <div class="row" style="gap:5px">
+                    ${!pt.insideOffice ? `<button type="button" class="btn-sm btn-green" onclick="IKAN_MGMT.selectStopForMeeting('${D.esc(pt.id)}')">+ Meeting Here</button>` : ''}
+                    <button type="button" class="btn-sm btn-primary" onclick="IKAN_MGMT.openHelperEditStopModal('${emp.id}','${D.esc(selDate)}',${idx})">✎ Edit</button>
+                    <button type="button" class="btn-sm btn-red" onclick="IKAN_MGMT.helperRemoveRouteStop('${emp.id}','${D.esc(selDate)}',${idx})">Remove</button>
+                  </div>
                 </div>
-                <div class="row" style="gap:5px">
-                  <button type="button" class="btn-sm btn-primary" onclick="IKAN_MGMT.openHelperEditStopModal('${emp.id}','${D.esc(selDate)}',${idx})">✎ Edit</button>
-                  <button type="button" class="btn-sm btn-red" onclick="IKAN_MGMT.helperRemoveRouteStop('${emp.id}','${D.esc(selDate)}',${idx})">Remove</button>
-                </div>
-              </div>
-            `).join('')}
+              `;
+            }).join('')}
           </div>
         ` : `<p class="muted mb-12" style="margin-top:4px">No route stops added yet for ${D.esc(emp.name)} on ${D.fmtDate(selDate)}. Tap <strong>+ Start at IKAN Office</strong> or type a location above.</p>`}
 
         <div style="border-top:1px solid var(--border);padding-top:12px">
           <div class="between mb-8">
-            <strong style="font-size:13px;color:var(--navy-900)">Live Route Map Preview (${D.esc(emp.name)} · ${D.fmtDate(selDate)})</strong>
-            <small class="muted">Exact same route shown on Management Dashboard</small>
+            <strong style="font-size:13px;color:var(--navy-900)">Live Draft Map Preview (${D.esc(emp.name)} · ${D.fmtDate(selDate)})</strong>
+            <small class="muted">Preview only — published to Management Dashboard when you tap End Trip below</small>
           </div>
           ${renderStreetMapSlot('helper-route-map', mapPins, 330, true)}
         </div>
       </div>
 
-      <!-- 3. MEETING / VISIT REPORT FORM (ZERO * REQUIRED + ATTACHMENT + EDITABLE SUBMITTED VISITS) -->
-      <div class="card mb-16">
+      <!-- 3. MEETING / VISIT REPORT FORM (LINKS DIRECTLY TO ANY ROUTE STOP IN DRAFT — ZERO * REQUIRED) -->
+      <div class="card mb-16" id="helper-meeting-section">
         <form id="helper-meeting-form" onsubmit="IKAN_MGMT.saveHelperMeeting(event,'${emp.id}','${D.esc(selDate)}')">
           <div class="between mb-12">
             <div>
               <h2>3 · Meeting / Visit Report (${D.esc(emp.name)})</h2>
-              <small>Same easy form as Sales Team portal (no required * locks) · updates Visit Reports &amp; Management Dashboard automatically</small>
+              <small>Pick which Route Stop this meeting happened at so it appears in the exact right spot &amp; time on the Map!</small>
             </div>
-            <span class="badge badge-blue">${dayVisits.length} visit(s) on ${D.fmtDate(selDate)}</span>
+            <span class="badge badge-blue">${draftMeetings.length} meeting(s) in Draft</span>
+          </div>
+
+          <div class="field mb-12" style="padding:10px 12px;border:1.5px solid #93c5fd;border-radius:10px;background:#f0f7ff">
+            <label style="color:var(--navy-900);font-weight:700">📍 Link Meeting to Route Stop (Auto-places Meeting at exact Map Pin &amp; Time)</label>
+            <select name="linkedStopId" id="helper-linked-stop-select">
+              <option value="">No Map Pin — Phone / Online / Office Meeting</option>
+              ${routePts.map((pt, idx) => `
+                <option value="${D.esc(pt.id)}" ${HELPER_SELECTED_STOP_ID === pt.id ? 'selected' : ''}>Stop ${idx + 1} — ${D.esc(pt.t || '--:--')} · ${D.esc(pt.label || pt.placeName || 'Stop')} (${Number(pt.lat).toFixed(4)}, ${Number(pt.lng).toFixed(4)})</option>
+              `).join('')}
+            </select>
+            <small class="muted">${routePts.length ? 'Select the stop where this meeting happened — it will automatically attach that stop’s GPS pin & time in chronological order!' : 'Tip: Add your Route Stops in Section 2 first, then link each meeting to its exact stop here.'}</small>
           </div>
 
           <div class="grid-form">
@@ -4412,43 +4482,47 @@
             </div>
           </div>
           <div class="between mt-12">
-            <small class="muted">Submitted under <strong>${D.esc(emp.name)}</strong> for ${D.fmtDate(selDate)}</small>
-            <button type="submit" class="btn-green btn-lg">Submit Meeting Report</button>
+            <small class="muted">Added to Draft only — published to Management when you press <strong>End Trip &amp; Publish</strong></small>
+            <button type="submit" class="btn-primary btn-lg">+ Add Meeting to Draft</button>
           </div>
         </form>
 
-        ${dayVisits.length ? `
+        ${draftMeetings.length ? `
           <div style="border-top:1px solid var(--border);margin-top:16px;padding-top:14px">
-            <h3 class="mb-12">Submitted Visits on ${D.fmtDate(selDate)} (${dayVisits.length})</h3>
+            <h3 class="mb-12">Meetings in Draft for ${D.fmtDate(selDate)} (${draftMeetings.length})</h3>
             <div class="stack" style="gap:8px">
-              ${dayVisits.map(v => `
-                <div class="draft-card between" style="gap:10px">
-                  <div>
-                    <strong>${D.esc(v.companyName)}${v.attachment ? ' 📎' : ''}</strong>
-                    <small style="display:block">${D.esc(v.personName || '—')} · ${D.esc(v.meetingType)} (${D.esc(v.channel)})</small>
+              ${draftMeetings.map((m, idx) => {
+                const sIdx = routePts.findIndex(p => p.id === m.linkedStopId);
+                const stp = sIdx >= 0 ? routePts[sIdx] : null;
+                return `
+                  <div class="draft-card between" style="gap:10px">
+                    <div>
+                      <strong>${D.esc(m.companyName || 'General Visit')}${m.attachment ? ' 📎' : ''}</strong>
+                      ${stp ? ` <span class="badge badge-blue">📍 Stop ${sIdx + 1} (${D.esc(stp.t)}) · ${D.esc(stp.label || stp.placeName)}</span>` : ` <span class="badge badge-slate">No Map Pin</span>`}
+                      <small style="display:block">${D.esc(m.personName || '—')} · ${D.esc(m.meetingType || '')}</small>
+                    </div>
+                    <div class="row" style="gap:6px">
+                      <button type="button" class="btn-sm btn-primary" onclick="IKAN_MGMT.openHelperEditVisitModal('${emp.id}','${D.esc(selDate)}',${idx})">✎ Edit</button>
+                      <button type="button" class="btn-sm btn-red" onclick="IKAN_MGMT.helperDeleteVisit('${emp.id}','${D.esc(selDate)}',${idx})">Delete</button>
+                    </div>
                   </div>
-                  <div class="row" style="gap:6px">
-                    <button type="button" class="btn-sm" onclick="IKAN_MGMT.viewVisitDetail('${D.esc(v.recordId)}')">View</button>
-                    <button type="button" class="btn-sm btn-primary" onclick="IKAN_MGMT.openHelperEditVisitModal('${emp.id}','${D.esc(v.recordId)}')">✎ Edit</button>
-                    <button type="button" class="btn-sm btn-red" onclick="IKAN_MGMT.helperDeleteVisit('${emp.id}','${D.esc(v.recordId)}')">Delete</button>
-                  </div>
-                </div>
-              `).join('')}
+                `;
+              }).join('')}
             </div>
           </div>
         ` : ''}
       </div>
 
-      <!-- SAVE PROGRESS / EVENING END TRIP & UPDATE DASHBOARD BAR -->
-      <div class="card mb-16" style="background:linear-gradient(90deg,#f0f7ff,#f0fdf4);border:1.5px solid #93c5fd">
+      <!-- FINAL EVENING PUBLISH BAR: SAVE DRAFT vs END TRIP & PUBLISH TO MANAGEMENT DASHBOARD -->
+      <div class="card mb-16" style="background:linear-gradient(90deg,#fffbeb,#f0fdf4);border:2px solid ${isPublished ? '#22c55e' : '#f59e0b'}">
         <div class="between" style="gap:12px;flex-wrap:wrap">
           <div>
-            <strong style="font-size:15px;color:var(--navy-900);display:block">Save During the Day → End Trip in the Evening</strong>
-            <small class="muted">Tap <strong>Save Progress</strong> anytime while filling details. Once back at office in the evening, tap <strong>End Trip &amp; Update Dashboard</strong> to finish the day and update the main Management Dashboard.</small>
+            <strong style="font-size:15.5px;color:var(--navy-900);display:block">${isPublished ? '✅ Day Published on Management Dashboard' : '🟡 Draft Mode — Nothing Sent to Management Dashboard Yet'}</strong>
+            <small class="muted">Save your Draft anytime during the day. Once everything (Start/End Time, Route Stops &amp; Linked Meetings) looks perfect in the evening, tap <strong>End Trip &amp; Publish to Management Dashboard</strong>.</small>
           </div>
           <div class="row" style="gap:10px">
-            <button type="button" class="btn-primary btn-lg" onclick="IKAN_MGMT.manualSaveProgress('${emp.id}','${D.esc(selDate)}')">💾 Save Progress</button>
-            <button type="button" class="btn-red btn-lg" onclick="IKAN_MGMT.manualEndDaySubmit('${emp.id}','${D.esc(selDate)}')">🏁 End Trip &amp; Update Dashboard</button>
+            <button type="button" class="btn-primary btn-lg" onclick="IKAN_MGMT.manualSaveProgress('${emp.id}','${D.esc(selDate)}')">💾 Save Draft (Keep Editing)</button>
+            <button type="button" class="btn-green btn-lg" onclick="IKAN_MGMT.manualEndDaySubmit('${emp.id}','${D.esc(selDate)}')">🏁 End Trip &amp; Publish to Management</button>
           </div>
         </div>
       </div>
@@ -4525,60 +4599,40 @@
     return renderManualWorkForm(ctx, empId, false);
   }
 
+  function selectStopForMeeting(stopId) {
+    HELPER_SELECTED_STOP_ID = stopId || '';
+    const sel = document.getElementById('helper-linked-stop-select');
+    if (sel) sel.value = HELPER_SELECTED_STOP_ID;
+    const sec = document.getElementById('helper-meeting-section');
+    if (sec && sec.scrollIntoView) sec.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    S.toast('Route stop linked! Fill meeting details below and click "+ Add Meeting to Draft".');
+  }
+
   function saveHelperAttendance(e, empId, dateIso) {
     e.preventDefault();
     if (!isManualAllowed(empId)) return;
     const fd = Object.fromEntries(new FormData(e.target).entries());
-    const emp = D.getAllEmployees().find(x => x.id === empId);
-    const startT = readTimeDropdowns(fd, 'start', '07:00');
-    const endT = readTimeDropdowns(fd, 'end', '');
-    const att = ensureHelperAttendance(empId, dateIso, startT);
-    att.startTime = startT;
-    att.endTime = endT;
-    att.lateMinutes = D.calcLateMinutes(att.startTime, D.getState().settings);
-    att.workLocation = att.endTime ? 'Work Completed' : (fd.workLocation || 'In office');
-    att.insideOffice = att.workLocation !== 'Field';
-    syncStartEvent(att);
-    recalcHelperRouteStats(att);
-    D.saveState(`Updated attendance for ${emp ? emp.name : empId} (${dateIso}: ${startT}${endT ? '–' + endT : ''})`, manualActorLabel(empId));
-    S.toast(`Attendance saved for ${emp ? emp.name : empId} (${D.fmtDate(dateIso)}).`);
-    global.IKAN_APP.render();
-  }
-
-  function helperEndWorkNow(empId, dateIso) {
-    if (!isManualAllowed(empId)) return;
-    const st = D.getState();
-    const emp = D.getAllEmployees().find(x => x.id === empId);
-    const t = D.nowTimeHm();
-    const att = ensureHelperAttendance(empId, dateIso, '07:00');
-    att.endTime = t;
-    att.workLocation = 'Work Completed';
-    att.insideOffice = true;
-    const oLat = Number(st.settings.officeLat || 25.1080264), oLng = Number(st.settings.officeLng || 55.2265437);
-    if ((att.routePoints || []).length) {
-      att.routePoints.push({ t, lat: oLat, lng: oLng, acc: 5, insideOffice: true, distM: 0, placeName: 'IKAN Office, Dubai', label: 'Returned to IKAN Office' });
-    }
-    att.events.push({ time: t, label: 'End Work', mode: 'MANUAL', status: 'Work Completed' });
-    recalcHelperRouteStats(att);
-    D.saveState(`Ended work for ${emp ? emp.name : empId} at ${t}`, manualActorLabel(empId));
-    S.toast(`${emp ? emp.name : empId} marked End Work at ${t} — updated on Management Dashboard!`);
+    const draft = getManualDraft(empId, dateIso);
+    draft.startTime = readTimeDropdowns(fd, 'start', '07:00');
+    draft.endTime = readTimeDropdowns(fd, 'end', '');
+    draft.workLocation = draft.endTime ? 'Work Completed' : (fd.workLocation || 'In office');
+    draft.dirty = true;
+    saveManualDraft(empId, dateIso, draft);
+    S.toast('💾 Attendance saved in Draft (not sent to Management yet).');
     global.IKAN_APP.render();
   }
 
   function helperAddOfficeStop(empId, dateIso, kind) {
     if (!isManualAllowed(empId)) return;
     const st = D.getState();
-    const emp = D.getAllEmployees().find(x => x.id === empId);
-    const t = D.nowTimeHm();
-    const att = ensureHelperAttendance(empId, dateIso, kind === 'start' ? t : '07:00');
+    const draft = getManualDraft(empId, dateIso);
     const oLat = Number(st.settings.officeLat || 25.1080264), oLng = Number(st.settings.officeLng || 55.2265437);
+    const t = kind === 'start' ? (draft.startTime || D.nowTimeHm()) : (draft.endTime || D.nowTimeHm());
     const lbl = kind === 'start' ? 'IKAN Office' : 'Returned to IKAN Office';
-    att.routePoints = att.routePoints || [];
-    att.routePoints.push({ t, lat: oLat, lng: oLng, acc: 5, insideOffice: true, distM: 0, placeName: 'IKAN Office, Dubai', label: lbl });
-    if (kind !== 'start') att.events.push({ time: t, label: lbl, mode: 'AUTO', status: 'In Office' });
-    recalcHelperRouteStats(att);
-    D.saveState(`Added ${lbl} for ${emp ? emp.name : empId} (${dateIso})`, manualActorLabel(empId));
-    S.toast(`${lbl} added to route.`);
+    draft.stops.push({ id: D.uid('stp'), t, lat: oLat, lng: oLng, insideOffice: true, distM: 0, placeName: 'IKAN Office, Dubai', label: lbl });
+    draft.dirty = true;
+    saveManualDraft(empId, dateIso, draft);
+    S.toast(`${lbl} added to Draft route.`);
     global.IKAN_APP.render();
   }
 
@@ -4618,25 +4672,22 @@
     if (!loc) return S.toast(`Location "${q}" not found in UAE — try adding "Dubai" or "Sharjah", or paste coordinates.`, true);
 
     const st = D.getState();
-    const emp = D.getAllEmployees().find(x => x.id === empId);
     const oLat = Number(st.settings.officeLat || 25.1080264), oLng = Number(st.settings.officeLng || 55.2265437);
     const distM = Math.round(D.distanceMetres(oLat, oLng, loc.lat, loc.lng));
     const insideOffice = distM <= Number(st.settings.geofenceRadiusM || 50);
-    const att = ensureHelperAttendance(empId, dateIso, t);
-    att.routePoints = att.routePoints || [];
+    const draft = getManualDraft(empId, dateIso);
     const lbl = (fd.stopLabel || '').trim() || loc.placeName;
-    att.routePoints.push({ t, lat: loc.lat, lng: loc.lng, acc: 10, insideOffice, distM, placeName: loc.placeName, label: lbl });
-    att.events.push({ time: t, label: `Route Stop: ${lbl}`, mode: 'MANUAL', status: insideOffice ? 'In Office' : 'Field Work', lat: loc.lat.toFixed(6), lng: loc.lng.toFixed(6) });
-    recalcHelperRouteStats(att);
-    D.saveState(`Added map stop "${lbl}" for ${emp ? emp.name : empId} (${dateIso})`, manualActorLabel(empId));
-    S.toast(`Added "${loc.placeName}" to ${emp ? emp.name : empId}’s route!`);
+    draft.stops.push({ id: D.uid('stp'), t, lat: loc.lat, lng: loc.lng, insideOffice, distM, placeName: loc.placeName, label: lbl });
+    draft.dirty = true;
+    saveManualDraft(empId, dateIso, draft);
+    S.toast(`Added "${loc.placeName}" to Draft route!`);
     global.IKAN_APP.render();
   }
 
   function openHelperEditStopModal(empId, dateIso, idx) {
     if (!isManualAllowed(empId)) return;
-    const att = D.getState().attendance.find(a => a.salespersonId === empId && a.date === dateIso);
-    const pt = att && att.routePoints && att.routePoints[idx];
+    const draft = getManualDraft(empId, dateIso);
+    const pt = draft.stops && draft.stops[idx];
     if (!pt) return;
     S.openModal(`Edit Route Stop #${idx + 1}`, `
       <form onsubmit="IKAN_MGMT.saveHelperEditedStop(event,'${empId}','${D.esc(dateIso)}',${idx})">
@@ -4653,7 +4704,7 @@
           <label>Stop Label / Note</label>
           <input type="text" name="stopLabel" value="${D.esc(pt.label || '')}" placeholder="e.g., Client visit — Emaar">
         </div>
-        <button type="submit" class="btn-primary">Save Stop Changes</button>
+        <button type="submit" class="btn-primary">Save Stop in Draft</button>
       </form>
     `);
   }
@@ -4662,8 +4713,8 @@
     e.preventDefault();
     if (!isManualAllowed(empId)) return;
     const st = D.getState();
-    const att = st.attendance.find(a => a.salespersonId === empId && a.date === dateIso);
-    const pt = att && att.routePoints && att.routePoints[idx];
+    const draft = getManualDraft(empId, dateIso);
+    const pt = draft.stops && draft.stops[idx];
     if (!pt) return;
     const fd = Object.fromEntries(new FormData(e.target).entries());
     pt.t = readTimeDropdowns(fd, 'editStop', pt.t || '09:00');
@@ -4684,21 +4735,23 @@
       }
     }
     pt.label = (fd.stopLabel || '').trim() || pt.placeName || pt.label;
-    recalcHelperRouteStats(att);
-    D.saveState(`Edited route stop #${idx + 1} (${dateIso})`, manualActorLabel(empId));
+    draft.dirty = true;
+    saveManualDraft(empId, dateIso, draft);
     document.getElementById('ikan-modal').close();
-    S.toast('Route stop updated!');
+    S.toast('Route stop updated in Draft!');
     global.IKAN_APP.render();
   }
 
   function helperRemoveRouteStop(empId, dateIso, idx) {
     if (!isManualAllowed(empId)) return;
-    const att = D.getState().attendance.find(a => a.salespersonId === empId && a.date === dateIso);
-    if (!att || !att.routePoints) return;
-    att.routePoints.splice(idx, 1);
-    recalcHelperRouteStats(att);
-    D.saveState(`Removed route stop #${idx + 1} (${dateIso})`, manualActorLabel(empId));
-    S.toast('Route stop removed.');
+    const draft = getManualDraft(empId, dateIso);
+    if (!draft.stops || !draft.stops[idx]) return;
+    const removedId = draft.stops[idx].id;
+    draft.stops.splice(idx, 1);
+    (draft.meetings || []).forEach(m => { if (m.linkedStopId === removedId) m.linkedStopId = ''; });
+    draft.dirty = true;
+    saveManualDraft(empId, dateIso, draft);
+    S.toast('Route stop removed from Draft.');
     global.IKAN_APP.render();
   }
 
@@ -4771,103 +4824,110 @@
     global.IKAN_APP.render();
   }
 
-  function saveHelperMeeting(e, empId, dateIso) {
-    e.preventDefault();
-    if (!isManualAllowed(empId)) return;
-    const fd = Object.fromEntries(new FormData(e.target).entries());
+  function readMeetingFromForm(form) {
+    if (!form) return null;
+    const fd = Object.fromEntries(new FormData(form).entries());
     const hasAny = (fd.companyName || '').trim() || (fd.personName || '').trim() || (fd.description || '').trim() || (fd.remarks || '').trim() || (fd.attachmentNote || '').trim() || HELPER_ATTACHMENT;
-    if (!hasAny) return S.toast('Enter at least one detail or attachment before submitting.', true);
-
-    const st = D.getState();
-    const emp = D.getAllEmployees().find(x => x.id === empId) || D.getActiveEmployees()[0];
-    const att = st.attendance.find(a => a.salespersonId === empId && a.date === dateIso);
-    const lat = (att && att.lastLat) || '', lng = (att && att.lastLng) || '';
-    const compName = (fd.companyName || '').trim() || 'General Visit';
-    const mType = (fd.meetingType || '').trim() || 'Existing Customer Meeting';
-    const visit = {
-      recordId: D.uid('visit'), id: st.visits.length,
-      salespersonId: emp.id, salespersonName: emp.name, archivedEmployee: false,
-      date: dateIso || D.todayIso(), companyName: compName,
+    if (!hasAny) return null;
+    return {
+      id: D.uid('visit'),
+      linkedStopId: (fd.linkedStopId || '').trim(),
+      companyName: (fd.companyName || '').trim() || 'General Visit',
       companyType: (fd.companyType || '').trim(),
-      personName: (fd.personName || '').trim(), designation: (fd.designation || '').trim(),
+      personName: (fd.personName || '').trim(),
+      designation: (fd.designation || '').trim(),
       countryCode: (fd.countryCode || '+971').trim() || '+971',
-      contactNumber: (fd.contactNumber || '').trim(), emailId: (fd.emailId || '').trim(),
-      meetingType: mType, channel: D.classifyChannel(mType),
+      contactNumber: (fd.contactNumber || '').trim(),
+      emailId: (fd.emailId || '').trim(),
+      meetingType: (fd.meetingType || '').trim() || 'Existing Customer Meeting',
       description: (fd.description || '').trim(),
       attachment: HELPER_ATTACHMENT || null,
       attachmentNote: (fd.attachmentNote || '').trim(),
-      remarks: (fd.remarks || '').trim(),
-      latitude: lat, longitude: lng,
-      googleMapsLink: lat && lng ? `https://www.google.com/maps?q=${lat},${lng}` : '',
-      timestamp: new Date().toISOString()
+      remarks: (fd.remarks || '').trim()
     };
-    st.visits.unshift(visit);
-    D.upsertCustomerFromVisit(visit);
-    if (att) att.events.push({ time: D.nowTimeHm(), label: `Meeting report submitted (${visit.companyName})`, mode: 'MANUAL', status: visit.channel, lat, lng });
+  }
+
+  function saveHelperMeeting(e, empId, dateIso) {
+    e.preventDefault();
+    if (!isManualAllowed(empId)) return;
+    const mtg = readMeetingFromForm(e.target);
+    if (!mtg) return S.toast('Enter at least one detail or attachment before adding to Draft.', true);
+    const draft = getManualDraft(empId, dateIso);
+    draft.meetings.unshift(mtg);
+    draft.dirty = true;
     HELPER_ATTACHMENT = null;
-    D.addNotification('management', '', `${emp.name} submitted meeting report (${visit.companyName})`);
-    D.saveState(`Submitted meeting report for ${emp.name} (${visit.companyName})`, manualActorLabel(empId));
-    S.toast(`Meeting report for ${emp.name} (${visit.companyName}) saved!`);
+    HELPER_SELECTED_STOP_ID = '';
+    saveManualDraft(empId, dateIso, draft);
+    S.toast(`Meeting "${mtg.companyName}" added to Draft (not sent to Management yet).`);
     global.IKAN_APP.render();
   }
 
-  function openHelperEditVisitModal(empId, recordId) {
+  function openHelperEditVisitModal(empId, dateIso, idx) {
     if (!isManualAllowed(empId)) return;
-    const v = D.getState().visits.find(x => x.recordId === recordId && x.salespersonId === empId);
-    if (!v) return;
-    S.openModal(`Edit Meeting · ${v.companyName}`, `
-      <form onsubmit="IKAN_MGMT.saveHelperEditedVisit(event,'${empId}','${D.esc(v.recordId)}')">
-        <div class="grid-2">
-          <div class="field"><label>Date</label><input type="date" name="date" value="${D.esc(v.date)}"></div>
-          <div class="field"><label>Company Name</label><input name="companyName" value="${D.esc(v.companyName)}"></div>
-          <div class="field"><label>Company Type</label><input name="companyType" value="${D.esc(v.companyType || '')}"></div>
-          <div class="field"><label>Contact Person</label><input name="personName" value="${D.esc(v.personName || '')}"></div>
-          <div class="field"><label>Designation</label><input name="designation" value="${D.esc(v.designation || '')}"></div>
-          <div class="field"><label>Phone</label><input name="contactNumber" value="${D.esc(v.contactNumber || '')}"></div>
-          <div class="field"><label>Email</label><input name="emailId" value="${D.esc(v.emailId || '')}"></div>
-          <div class="field"><label>Meeting Type</label><input name="meetingType" value="${D.esc(v.meetingType || '')}"></div>
+    const draft = getManualDraft(empId, dateIso);
+    const m = draft.meetings && draft.meetings[idx];
+    if (!m) return;
+    const routePts = draft.stops || [];
+    S.openModal(`Edit Draft Meeting · ${m.companyName || 'Visit'}`, `
+      <form onsubmit="IKAN_MGMT.saveHelperEditedVisit(event,'${empId}','${D.esc(dateIso)}',${idx})">
+        <div class="field">
+          <label>📍 Linked Route Stop</label>
+          <select name="linkedStopId">
+            <option value="">No Map Pin — Phone / Online / Office Meeting</option>
+            ${routePts.map((pt, i) => `<option value="${D.esc(pt.id)}" ${m.linkedStopId === pt.id ? 'selected' : ''}>Stop ${i + 1} — ${D.esc(pt.t || '--:--')} · ${D.esc(pt.label || pt.placeName || 'Stop')}</option>`).join('')}
+          </select>
         </div>
-        <div class="field"><label>Description</label><textarea name="description">${D.esc(v.description || '')}</textarea></div>
-        <div class="field"><label>Attachment Description</label><input name="attachmentNote" value="${D.esc(v.attachmentNote || '')}"></div>
-        <div class="field"><label>Remarks</label><textarea name="remarks" style="min-height:55px">${D.esc(v.remarks || '')}</textarea></div>
-        <button type="submit" class="btn-primary">Save Visit Changes</button>
+        <div class="grid-2">
+          <div class="field"><label>Company Name</label><input name="companyName" value="${D.esc(m.companyName || '')}"></div>
+          <div class="field"><label>Company Type</label><input name="companyType" value="${D.esc(m.companyType || '')}"></div>
+          <div class="field"><label>Contact Person</label><input name="personName" value="${D.esc(m.personName || '')}"></div>
+          <div class="field"><label>Designation</label><input name="designation" value="${D.esc(m.designation || '')}"></div>
+          <div class="field"><label>Phone</label><input name="contactNumber" value="${D.esc(m.contactNumber || '')}"></div>
+          <div class="field"><label>Email</label><input name="emailId" value="${D.esc(m.emailId || '')}"></div>
+          <div class="field span-2"><label>Meeting Type</label><input name="meetingType" value="${D.esc(m.meetingType || '')}"></div>
+        </div>
+        <div class="field"><label>Description</label><textarea name="description">${D.esc(m.description || '')}</textarea></div>
+        <div class="field"><label>Attachment Description</label><input name="attachmentNote" value="${D.esc(m.attachmentNote || '')}"></div>
+        <div class="field"><label>Remarks</label><textarea name="remarks" style="min-height:55px">${D.esc(m.remarks || '')}</textarea></div>
+        <button type="submit" class="btn-primary">Save Draft Meeting</button>
       </form>
     `);
   }
 
-  function saveHelperEditedVisit(e, empId, recordId) {
+  function saveHelperEditedVisit(e, empId, dateIso, idx) {
     e.preventDefault();
     if (!isManualAllowed(empId)) return;
-    const v = D.getState().visits.find(x => x.recordId === recordId && x.salespersonId === empId);
-    if (!v) return;
+    const draft = getManualDraft(empId, dateIso);
+    const m = draft.meetings && draft.meetings[idx];
+    if (!m) return;
     const fd = Object.fromEntries(new FormData(e.target).entries());
-    v.date = fd.date || v.date;
-    v.companyName = (fd.companyName || '').trim() || 'General Visit';
-    v.companyType = (fd.companyType || '').trim();
-    v.personName = (fd.personName || '').trim();
-    v.designation = (fd.designation || '').trim();
-    v.contactNumber = (fd.contactNumber || '').trim();
-    v.emailId = (fd.emailId || '').trim();
-    v.meetingType = (fd.meetingType || '').trim() || 'Existing Customer Meeting';
-    v.channel = D.classifyChannel(v.meetingType);
-    v.description = (fd.description || '').trim();
-    v.attachmentNote = (fd.attachmentNote || '').trim();
-    v.remarks = (fd.remarks || '').trim();
-    D.upsertCustomerFromVisit(v);
-    D.saveState(`Edited visit report: ${v.companyName} (${v.date})`, manualActorLabel(empId));
+    m.linkedStopId = (fd.linkedStopId || '').trim();
+    m.companyName = (fd.companyName || '').trim() || 'General Visit';
+    m.companyType = (fd.companyType || '').trim();
+    m.personName = (fd.personName || '').trim();
+    m.designation = (fd.designation || '').trim();
+    m.contactNumber = (fd.contactNumber || '').trim();
+    m.emailId = (fd.emailId || '').trim();
+    m.meetingType = (fd.meetingType || '').trim() || 'Existing Customer Meeting';
+    m.description = (fd.description || '').trim();
+    m.attachmentNote = (fd.attachmentNote || '').trim();
+    m.remarks = (fd.remarks || '').trim();
+    draft.dirty = true;
+    saveManualDraft(empId, dateIso, draft);
     document.getElementById('ikan-modal').close();
-    S.toast('Visit report updated!');
+    S.toast('Draft meeting updated!');
     global.IKAN_APP.render();
   }
 
-  function helperDeleteVisit(empId, recordId) {
+  function helperDeleteVisit(empId, dateIso, idx) {
     if (!isManualAllowed(empId)) return;
-    const st = D.getState();
-    const v = st.visits.find(x => x.recordId === recordId && x.salespersonId === empId);
-    if (!v || !confirm(`Delete visit report for "${v.companyName}" (${v.date})?`)) return;
-    st.visits = st.visits.filter(x => x.recordId !== recordId);
-    D.saveState(`Deleted visit report: ${v.companyName} (${v.date})`, manualActorLabel(empId));
-    S.toast('Visit report deleted.');
+    const draft = getManualDraft(empId, dateIso);
+    const m = draft.meetings && draft.meetings[idx];
+    if (!m || !confirm(`Remove "${m.companyName || 'Visit'}" from Draft?`)) return;
+    draft.meetings.splice(idx, 1);
+    draft.dirty = true;
+    saveManualDraft(empId, dateIso, draft);
+    S.toast('Removed from Draft.');
     global.IKAN_APP.render();
   }
 
@@ -4896,84 +4956,153 @@
     global.IKAN_APP.render();
   }
 
-  function commitManualForms(empId, dateIso, endDay) {
+  function manualSaveProgress(empId, dateIso) {
     if (!isManualAllowed(empId)) return;
-    const st = D.getState();
-    const emp = D.getAllEmployees().find(x => x.id === empId) || D.getActiveEmployees()[0];
+    const draft = getManualDraft(empId, dateIso);
     const attForm = document.getElementById('helper-att-form');
-    const mtgForm = document.getElementById('helper-meeting-form');
-
-    // 1. Save Attendance (Start / End / Status)
-    const afd = attForm ? Object.fromEntries(new FormData(attForm).entries()) : {};
-    const startT = readTimeDropdowns(afd, 'start', '07:00');
-    let endT = readTimeDropdowns(afd, 'end', '');
-    if (endDay && !endT) endT = D.nowTimeHm();
-    const att = ensureHelperAttendance(empId, dateIso, startT);
-    att.startTime = startT;
-    att.endTime = endT;
-    att.lateMinutes = D.calcLateMinutes(att.startTime, st.settings);
-    att.workLocation = endDay || endT ? 'Work Completed' : (afd.workLocation || 'In office');
-    att.insideOffice = att.workLocation !== 'Field';
-    syncStartEvent(att);
-
-    // 2. If user typed meeting details in Section 3, save that visit automatically too!
-    let savedVisitName = '';
-    if (mtgForm) {
-      const mfd = Object.fromEntries(new FormData(mtgForm).entries());
-      const hasAny = (mfd.companyName || '').trim() || (mfd.personName || '').trim() || (mfd.description || '').trim() || (mfd.remarks || '').trim() || (mfd.attachmentNote || '').trim() || HELPER_ATTACHMENT;
-      if (hasAny) {
-        const lat = att.lastLat || '', lng = att.lastLng || '';
-        const compName = (mfd.companyName || '').trim() || 'General Visit';
-        const mType = (mfd.meetingType || '').trim() || 'Existing Customer Meeting';
-        const visit = {
-          recordId: D.uid('visit'), id: st.visits.length,
-          salespersonId: emp.id, salespersonName: emp.name, archivedEmployee: false,
-          date: dateIso || D.todayIso(), companyName: compName,
-          companyType: (mfd.companyType || '').trim(),
-          personName: (mfd.personName || '').trim(), designation: (mfd.designation || '').trim(),
-          countryCode: (mfd.countryCode || '+971').trim() || '+971',
-          contactNumber: (mfd.contactNumber || '').trim(), emailId: (mfd.emailId || '').trim(),
-          meetingType: mType, channel: D.classifyChannel(mType),
-          description: (mfd.description || '').trim(),
-          attachment: HELPER_ATTACHMENT || null,
-          attachmentNote: (mfd.attachmentNote || '').trim(),
-          remarks: (mfd.remarks || '').trim(),
-          latitude: lat, longitude: lng,
-          googleMapsLink: lat && lng ? `https://www.google.com/maps?q=${lat},${lng}` : '',
-          timestamp: new Date().toISOString()
-        };
-        st.visits.unshift(visit);
-        D.upsertCustomerFromVisit(visit);
-        att.events.push({ time: D.nowTimeHm(), label: `Meeting report submitted (${visit.companyName})`, mode: 'MANUAL', status: visit.channel, lat, lng });
-        HELPER_ATTACHMENT = null;
-        savedVisitName = visit.companyName;
-      }
+    if (attForm) {
+      const afd = Object.fromEntries(new FormData(attForm).entries());
+      draft.startTime = readTimeDropdowns(afd, 'start', draft.startTime || '07:00');
+      draft.endTime = readTimeDropdowns(afd, 'end', '');
+      draft.workLocation = draft.endTime ? 'Work Completed' : (afd.workLocation || 'In office');
     }
-
-    // 3. On Evening End Trip: add Return to IKAN Office if route has outside stops & close all open trips
-    if (endDay) {
-      const oLat = Number(st.settings.officeLat || 25.1080264), oLng = Number(st.settings.officeLng || 55.2265437);
-      const pts = att.routePoints || [];
-      if (pts.length && !pts[pts.length - 1].insideOffice) {
-        pts.push({ t: endT, lat: oLat, lng: oLng, acc: 5, insideOffice: true, distM: 0, placeName: 'IKAN Office, Dubai', label: 'Returned to IKAN Office' });
-      }
-      att.events.push({ time: endT, label: 'End Work', mode: 'MANUAL', status: 'Work Completed' });
-      D.addNotification('management', '', `${emp.name} completed shift (${D.fmtDate(dateIso)})`);
+    const mtg = readMeetingFromForm(document.getElementById('helper-meeting-form'));
+    if (mtg) {
+      draft.meetings.unshift(mtg);
+      HELPER_ATTACHMENT = null;
+      HELPER_SELECTED_STOP_ID = '';
     }
-
-    recalcHelperRouteStats(att);
-    D.saveState(endDay ? `Ended trip & day for ${emp.name} (${dateIso})` : `Saved daily progress for ${emp.name} (${dateIso})`, manualActorLabel(empId));
-    S.toast(endDay
-      ? `✅ Trip & Day ended for ${emp.name} (${endT})${savedVisitName ? ' + ' + savedVisitName : ''} — Management Dashboard updated!`
-      : `💾 Progress saved for ${emp.name}${savedVisitName ? ' + ' + savedVisitName : ''}! Tap "End Trip & Update Dashboard" in the evening.`);
+    draft.dirty = true;
+    saveManualDraft(empId, dateIso, draft);
+    S.toast('💾 Draft saved safely! Nothing sent to Management Dashboard yet — tap "End Trip & Publish" in the evening.');
     global.IKAN_APP.render();
   }
 
-  function manualSaveProgress(empId, dateIso) { commitManualForms(empId, dateIso, false); }
-  function manualEndDaySubmit(empId, dateIso) { commitManualForms(empId, dateIso, true); }
+  function manualEndDaySubmit(empId, dateIso) {
+    if (!isManualAllowed(empId)) return;
+    const st = D.getState();
+    const emp = D.getAllEmployees().find(x => x.id === empId) || D.getActiveEmployees()[0];
+    const draft = getManualDraft(empId, dateIso);
+
+    // Capture latest form inputs before publishing
+    const attForm = document.getElementById('helper-att-form');
+    if (attForm) {
+      const afd = Object.fromEntries(new FormData(attForm).entries());
+      draft.startTime = readTimeDropdowns(afd, 'start', draft.startTime || '07:00');
+      draft.endTime = readTimeDropdowns(afd, 'end', '');
+    }
+    if (!draft.endTime) draft.endTime = D.nowTimeHm();
+    draft.workLocation = 'Work Completed';
+
+    const pendingMtg = readMeetingFromForm(document.getElementById('helper-meeting-form'));
+    if (pendingMtg) {
+      draft.meetings.unshift(pendingMtg);
+      HELPER_ATTACHMENT = null;
+      HELPER_SELECTED_STOP_ID = '';
+    }
+
+    // Auto-add Return to IKAN Office at End Time if stops exist and last stop is outside office
+    const oLat = Number(st.settings.officeLat || 25.1080264), oLng = Number(st.settings.officeLng || 55.2265437);
+    draft.stops = (draft.stops || []).slice().sort((a, b) => String(a.t || '').localeCompare(String(b.t || '')));
+    if (draft.stops.length && !draft.stops[draft.stops.length - 1].insideOffice) {
+      draft.stops.push({ id: D.uid('stp'), t: draft.endTime, lat: oLat, lng: oLng, insideOffice: true, distM: 0, placeName: 'IKAN Office, Dubai', label: 'Returned to IKAN Office' });
+    }
+
+    // 1. Replace / create Attendance record cleanly with standard normal labels (ZERO Admin/Manual tags!)
+    const lateMins = D.calcLateMinutes(draft.startTime, st.settings);
+    const events = [
+      { time: draft.startTime, label: 'Start Work' + (lateMins > 0 ? ` (${D.fmtLate(lateMins)} late)` : ' (On time)'), mode: 'MANUAL', status: 'In Office' }
+    ];
+    const routePoints = draft.stops.map(p => ({
+      id: p.id, t: p.t, lat: Number(p.lat), lng: Number(p.lng), acc: 10,
+      insideOffice: Boolean(p.insideOffice), distM: p.distM || 0,
+      placeName: p.placeName || '', label: p.label || p.placeName || 'Stop'
+    }));
+
+    // 2. Publish all Draft Meetings linked to their exact Route Stop GPS & timestamp!
+    // Remove any prior visits for (empId, dateIso) that match draft IDs so re-publishing never duplicates
+    const draftIds = new Set(draft.meetings.map(m => m.id));
+    st.visits = st.visits.filter(v => !(v.salespersonId === empId && v.date === dateIso && (draftIds.has(v.recordId) || v._fromManualDraft)));
+    draft.meetings.slice().reverse().forEach(m => {
+      const stp = draft.stops.find(p => p.id === m.linkedStopId) || null;
+      const lat = stp ? Number(stp.lat).toFixed(6) : '';
+      const lng = stp ? Number(stp.lng).toFixed(6) : '';
+      const arrTime = stp ? (stp.t || '') : '';
+      const mType = m.meetingType || 'Existing Customer Meeting';
+      const visit = {
+        recordId: m.id || D.uid('visit'), id: st.visits.length,
+        salespersonId: emp.id, salespersonName: emp.name, archivedEmployee: false,
+        date: dateIso, companyName: m.companyName || 'General Visit',
+        companyType: m.companyType || '', personName: m.personName || '', designation: m.designation || '',
+        countryCode: m.countryCode || '+971', contactNumber: m.contactNumber || '', emailId: m.emailId || '',
+        meetingType: mType, channel: D.classifyChannel(mType),
+        description: m.description || '', attachment: m.attachment || null,
+        attachmentNote: m.attachmentNote || '', remarks: m.remarks || '',
+        latitude: lat, longitude: lng, placeName: stp ? (stp.placeName || '') : '',
+        googleMapsLink: lat && lng ? `https://www.google.com/maps?q=${lat},${lng}` : '',
+        arrivalTime: arrTime, _fromManualDraft: true,
+        timestamp: `${dateIso}T${arrTime || draft.endTime}:00`
+      };
+      st.visits.unshift(visit);
+      D.upsertCustomerFromVisit(visit);
+      events.push({ time: arrTime || draft.endTime, label: `Meeting report submitted (${visit.companyName})`, mode: 'MANUAL', status: visit.channel, lat, lng });
+    });
+
+    events.push({ time: draft.endTime, label: 'End Work', mode: 'MANUAL', status: 'Work Completed' });
+    events.sort((a, b) => String(a.time || '').localeCompare(String(b.time || '')));
+
+    st.attendance = st.attendance.filter(a => !(a.salespersonId === empId && a.date === dateIso));
+    const att = {
+      id: D.uid('att'), salespersonId: empId, date: dateIso,
+      startTime: draft.startTime, endTime: draft.endTime, lateMinutes: lateMins,
+      workLocation: 'Work Completed', insideOffice: true,
+      fieldTrips: [], detectedStops: [], personalDeductions: [],
+      routePoints, events, outsideMinutes: 0, travelDistanceM: 0
+    };
+    recalcHelperRouteStats(att);
+    st.attendance.unshift(att);
+
+    D.addNotification('management', '', `${emp.name} completed shift (${D.fmtDate(dateIso)})`);
+    D.saveState(`${emp.name} completed shift (${dateIso})`, manualActorLabel(empId));
+
+    draft.dirty = false;
+    draft.publishedAt = `${D.nowTimeHm()} UAE`;
+    saveManualDraft(empId, dateIso, draft);
+
+    S.toast(`✅ End Trip Published! ${emp.name}’s shift (${draft.startTime}–${draft.endTime}), ${routePoints.length} stop(s) & ${draft.meetings.length} meeting(s) are now live on Management Dashboard!`);
+    global.IKAN_APP.render();
+  }
+
+  function adminClearTestData() {
+    if (global.IKAN_APP.getUser().role !== 'admin') return;
+    if (!confirm('Clear ALL test Attendance, Map Routes, Tasks, Chats, Leaves, Alerts & Sales Uploads from the live database?\n\nYour 297 real Visit Reports & Clients Directory will be KEPT safely.')) return;
+    const st = D.getState();
+    st.attendance = [];
+    st.gpsLogs = [];
+    st.pendingReports = [];
+    st.leaveRequests = [];
+    st.tasks = [];
+    st.reviews = [];
+    st.chats = { adil: [], ajay: [], jenny: [] };
+    st.accountsChats = { adil: [], ajay: [], jenny: [] };
+    st.quotations = [];
+    st.accountsUploads = [];
+    st.latestSalesUpdateDate = '';
+    st.notifications = [];
+    st.auditLog = [];
+    const empList = D.getAllEmployees();
+    st.salesData = {};
+    (D.SUPPORTED_YEARS || ['2025', '2026', '2027', '2028', '2029', '2030']).forEach(yr => {
+      st.salesData[yr] = D.createEmptySalesYear(empList);
+    });
+    try { localStorage.removeItem(MANUAL_DRAFT_KEY); } catch {}
+    D.saveState('Cleared all test data (real Visit Reports preserved)', 'admin');
+    S.toast('✅ Management Dashboard & Cloud Database cleared — only real Visit Reports kept!');
+    global.IKAN_APP.render();
+  }
 
   global.IKAN_MGMT = {
-    renderManualPersonPortal, renderAdminHelperForm, saveHelperAttendance, helperEndWorkNow, manualSaveProgress, manualEndDaySubmit,
+    renderManualPersonPortal, renderAdminHelperForm, selectStopForMeeting, saveHelperAttendance, manualSaveProgress, manualEndDaySubmit, adminClearTestData,
     helperAddOfficeStop, helperAddRouteStop, openHelperEditStopModal, saveHelperEditedStop, helperRemoveRouteStop,
     helperAutofillClient, handleHelperAttachment, clearHelperAttachment,
     saveHelperMeeting, openHelperEditVisitModal, saveHelperEditedVisit, helperDeleteVisit, saveHelperLeave,

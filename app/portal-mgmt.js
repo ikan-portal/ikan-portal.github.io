@@ -4403,15 +4403,27 @@
             <span class="badge badge-blue">${draftMeetings.length} meeting(s) in Draft</span>
           </div>
 
-          <div class="field mb-12" style="padding:10px 12px;border:1.5px solid #93c5fd;border-radius:10px;background:#f0f7ff">
-            <label style="color:var(--navy-900);font-weight:700">📍 Link Meeting to Route Stop (Auto-places Meeting at exact Map Pin &amp; Time)</label>
-            <select name="linkedStopId" id="helper-linked-stop-select">
-              <option value="">No Map Pin — Phone / Online / Office Meeting</option>
-              ${routePts.map((pt, idx) => `
-                <option value="${D.esc(pt.id)}" ${HELPER_SELECTED_STOP_ID === pt.id ? 'selected' : ''}>Stop ${idx + 1} — ${D.esc(pt.t || '--:--')} · ${D.esc(pt.label || pt.placeName || 'Stop')} (${Number(pt.lat).toFixed(4)}, ${Number(pt.lng).toFixed(4)})</option>
-              `).join('')}
-            </select>
-            <small class="muted">${routePts.length ? 'Select the stop where this meeting happened — it will automatically attach that stop’s GPS pin & time in chronological order!' : 'Tip: Add your Route Stops in Section 2 first, then link each meeting to its exact stop here.'}</small>
+          <div class="mb-12" style="padding:12px 14px;border:1.5px solid #93c5fd;border-radius:10px;background:#f0f7ff">
+            <div class="grid-form" style="gap:10px">
+              <div class="field" style="margin:0">
+                <label style="color:var(--navy-900);font-weight:700">⏰ Meeting Time (Scroll)</label>
+                ${renderTimeDropdowns('mtgTime', (() => { const s = routePts.find(p => p.id === HELPER_SELECTED_STOP_ID); return (s && s.t) || D.nowTimeHm(); })(), false)}
+              </div>
+              <div class="field span-2" style="margin:0">
+                <label style="color:var(--navy-900);font-weight:700">🗺️ Location / Area OR Google Maps Link (Auto-adds to Map!)</label>
+                <input type="text" name="meetingLocation" placeholder="e.g., Business Bay Dubai  OR  paste Google Maps link / 25.1865, 55.2744">
+              </div>
+              <div class="field" style="margin:0">
+                <label style="color:var(--navy-900);font-weight:700">📍 Or Link Existing Stop</label>
+                <select name="linkedStopId" id="helper-linked-stop-select">
+                  <option value="">Auto from Location / No Pin</option>
+                  ${routePts.map((pt, idx) => `
+                    <option value="${D.esc(pt.id)}" ${HELPER_SELECTED_STOP_ID === pt.id ? 'selected' : ''}>Stop ${idx + 1} (${D.esc(pt.t || '--:--')}) · ${D.esc(pt.label || pt.placeName || 'Stop')}</option>
+                  `).join('')}
+                </select>
+              </div>
+            </div>
+            <small class="muted" style="display:block;margin-top:6px">Enter <strong>Meeting Time + Location / Google Maps Link</strong> and it will automatically pin on the Map in exact time order — OR simply pick an existing stop from the dropdown!</small>
           </div>
 
           <div class="grid-form">
@@ -4498,7 +4510,7 @@
                   <div class="draft-card between" style="gap:10px">
                     <div>
                       <strong>${D.esc(m.companyName || 'General Visit')}${m.attachment ? ' 📎' : ''}</strong>
-                      ${stp ? ` <span class="badge badge-blue">📍 Stop ${sIdx + 1} (${D.esc(stp.t)}) · ${D.esc(stp.label || stp.placeName)}</span>` : ` <span class="badge badge-slate">No Map Pin</span>`}
+                      ${stp ? ` <span class="badge badge-blue">📍 ${D.esc(m.meetingTime || stp.t)} · Stop ${sIdx + 1} (${D.esc(stp.label || stp.placeName)})</span>` : (m.meetingTime ? ` <span class="badge badge-slate">⏰ ${D.esc(m.meetingTime)} · No Map Pin</span>` : ` <span class="badge badge-slate">No Map Pin</span>`)}
                       <small style="display:block">${D.esc(m.personName || '—')} · ${D.esc(m.meetingType || '')}</small>
                     </div>
                     <div class="row" style="gap:6px">
@@ -4827,11 +4839,13 @@
   function readMeetingFromForm(form) {
     if (!form) return null;
     const fd = Object.fromEntries(new FormData(form).entries());
-    const hasAny = (fd.companyName || '').trim() || (fd.personName || '').trim() || (fd.description || '').trim() || (fd.remarks || '').trim() || (fd.attachmentNote || '').trim() || HELPER_ATTACHMENT;
+    const hasAny = (fd.companyName || '').trim() || (fd.personName || '').trim() || (fd.description || '').trim() || (fd.remarks || '').trim() || (fd.attachmentNote || '').trim() || (fd.meetingLocation || '').trim() || HELPER_ATTACHMENT;
     if (!hasAny) return null;
     return {
       id: D.uid('visit'),
       linkedStopId: (fd.linkedStopId || '').trim(),
+      meetingTime: readTimeDropdowns(fd, 'mtgTime', D.nowTimeHm()),
+      meetingLocation: (fd.meetingLocation || '').trim(),
       companyName: (fd.companyName || '').trim() || 'General Visit',
       companyType: (fd.companyType || '').trim(),
       personName: (fd.personName || '').trim(),
@@ -4847,18 +4861,62 @@
     };
   }
 
-  function saveHelperMeeting(e, empId, dateIso) {
+  async function resolveAndLinkMeetingStop(draft, mtg) {
+    const locText = (mtg.meetingLocation || '').trim();
+    if (locText) {
+      let loc = null;
+      try {
+        if (!parseCoordsOrUrl(locText)) S.toast('Finding meeting location on Dubai / UAE map...');
+        loc = await resolvePlaceToCoords(locText, mtg.companyName);
+      } catch {
+        S.toast('Could not search location online — paste Google Maps link or lat, lng.', true);
+        return false;
+      }
+      if (!loc) {
+        S.toast(`Location "${locText}" not found in UAE — try adding "Dubai" or "Sharjah", or paste a Google Maps link.`, true);
+        return false;
+      }
+      const st = D.getState();
+      const oLat = Number(st.settings.officeLat || 25.1080264), oLng = Number(st.settings.officeLng || 55.2265437);
+      const distM = Math.round(D.distanceMetres(oLat, oLng, loc.lat, loc.lng));
+      const insideOffice = distM <= Number(st.settings.geofenceRadiusM || 50);
+      const stpId = D.uid('stp');
+      draft.stops.push({
+        id: stpId,
+        t: mtg.meetingTime || D.nowTimeHm(),
+        lat: loc.lat, lng: loc.lng,
+        insideOffice, distM,
+        placeName: loc.placeName,
+        label: mtg.companyName && mtg.companyName !== 'General Visit' ? mtg.companyName : loc.placeName
+      });
+      mtg.linkedStopId = stpId;
+      mtg.meetingLocation = loc.placeName;
+    } else if (mtg.linkedStopId) {
+      const existing = (draft.stops || []).find(p => p.id === mtg.linkedStopId);
+      if (existing && mtg.meetingTime && mtg.meetingTime !== existing.t) {
+        // Keep linked stop synced to meeting time if edited
+        existing.t = mtg.meetingTime;
+      }
+    }
+    return true;
+  }
+
+  async function saveHelperMeeting(e, empId, dateIso) {
     e.preventDefault();
     if (!isManualAllowed(empId)) return;
     const mtg = readMeetingFromForm(e.target);
-    if (!mtg) return S.toast('Enter at least one detail or attachment before adding to Draft.', true);
+    if (!mtg) return S.toast('Enter at least one detail, location, or attachment before adding to Draft.', true);
     const draft = getManualDraft(empId, dateIso);
+    const ok = await resolveAndLinkMeetingStop(draft, mtg);
+    if (!ok) return;
     draft.meetings.unshift(mtg);
     draft.dirty = true;
     HELPER_ATTACHMENT = null;
     HELPER_SELECTED_STOP_ID = '';
     saveManualDraft(empId, dateIso, draft);
-    S.toast(`Meeting "${mtg.companyName}" added to Draft (not sent to Management yet).`);
+    S.toast(mtg.linkedStopId
+      ? `✅ Meeting "${mtg.companyName}" (${mtg.meetingTime}) added to Draft & pinned on Map!`
+      : `Meeting "${mtg.companyName}" added to Draft (not sent to Management yet).`);
     global.IKAN_APP.render();
   }
 
@@ -4868,14 +4926,25 @@
     const m = draft.meetings && draft.meetings[idx];
     if (!m) return;
     const routePts = draft.stops || [];
+    const curStop = routePts.find(p => p.id === m.linkedStopId);
     S.openModal(`Edit Draft Meeting · ${m.companyName || 'Visit'}`, `
       <form onsubmit="IKAN_MGMT.saveHelperEditedVisit(event,'${empId}','${D.esc(dateIso)}',${idx})">
+        <div class="grid-2">
+          <div class="field">
+            <label>⏰ Meeting Time (Scroll)</label>
+            ${renderTimeDropdowns('editMtgTime', m.meetingTime || (curStop && curStop.t) || '09:00', false)}
+          </div>
+          <div class="field">
+            <label>📍 Linked Route Stop</label>
+            <select name="linkedStopId">
+              <option value="">Auto from Location / No Pin</option>
+              ${routePts.map((pt, i) => `<option value="${D.esc(pt.id)}" ${m.linkedStopId === pt.id ? 'selected' : ''}>Stop ${i + 1} (${D.esc(pt.t || '--:--')}) · ${D.esc(pt.label || pt.placeName || 'Stop')}</option>`).join('')}
+            </select>
+          </div>
+        </div>
         <div class="field">
-          <label>📍 Linked Route Stop</label>
-          <select name="linkedStopId">
-            <option value="">No Map Pin — Phone / Online / Office Meeting</option>
-            ${routePts.map((pt, i) => `<option value="${D.esc(pt.id)}" ${m.linkedStopId === pt.id ? 'selected' : ''}>Stop ${i + 1} — ${D.esc(pt.t || '--:--')} · ${D.esc(pt.label || pt.placeName || 'Stop')}</option>`).join('')}
-          </select>
+          <label>🗺️ New Location / Google Maps Link (Optional — replaces map pin)</label>
+          <input name="meetingLocation" placeholder="Leave blank to keep current pin, or enter new place / Google Maps link">
         </div>
         <div class="grid-2">
           <div class="field"><label>Company Name</label><input name="companyName" value="${D.esc(m.companyName || '')}"></div>
@@ -4894,14 +4963,16 @@
     `);
   }
 
-  function saveHelperEditedVisit(e, empId, dateIso, idx) {
+  async function saveHelperEditedVisit(e, empId, dateIso, idx) {
     e.preventDefault();
     if (!isManualAllowed(empId)) return;
     const draft = getManualDraft(empId, dateIso);
     const m = draft.meetings && draft.meetings[idx];
     if (!m) return;
     const fd = Object.fromEntries(new FormData(e.target).entries());
+    m.meetingTime = readTimeDropdowns(fd, 'editMtgTime', m.meetingTime || '09:00');
     m.linkedStopId = (fd.linkedStopId || '').trim();
+    m.meetingLocation = (fd.meetingLocation || '').trim();
     m.companyName = (fd.companyName || '').trim() || 'General Visit';
     m.companyType = (fd.companyType || '').trim();
     m.personName = (fd.personName || '').trim();
@@ -4912,6 +4983,8 @@
     m.description = (fd.description || '').trim();
     m.attachmentNote = (fd.attachmentNote || '').trim();
     m.remarks = (fd.remarks || '').trim();
+    const ok = await resolveAndLinkMeetingStop(draft, m);
+    if (!ok) return;
     draft.dirty = true;
     saveManualDraft(empId, dateIso, draft);
     document.getElementById('ikan-modal').close();
@@ -4956,7 +5029,7 @@
     global.IKAN_APP.render();
   }
 
-  function manualSaveProgress(empId, dateIso) {
+  async function manualSaveProgress(empId, dateIso) {
     if (!isManualAllowed(empId)) return;
     const draft = getManualDraft(empId, dateIso);
     const attForm = document.getElementById('helper-att-form');
@@ -4968,6 +5041,8 @@
     }
     const mtg = readMeetingFromForm(document.getElementById('helper-meeting-form'));
     if (mtg) {
+      const ok = await resolveAndLinkMeetingStop(draft, mtg);
+      if (!ok) return;
       draft.meetings.unshift(mtg);
       HELPER_ATTACHMENT = null;
       HELPER_SELECTED_STOP_ID = '';
@@ -4978,7 +5053,7 @@
     global.IKAN_APP.render();
   }
 
-  function manualEndDaySubmit(empId, dateIso) {
+  async function manualEndDaySubmit(empId, dateIso) {
     if (!isManualAllowed(empId)) return;
     const st = D.getState();
     const emp = D.getAllEmployees().find(x => x.id === empId) || D.getActiveEmployees()[0];
@@ -4996,6 +5071,8 @@
 
     const pendingMtg = readMeetingFromForm(document.getElementById('helper-meeting-form'));
     if (pendingMtg) {
+      const ok = await resolveAndLinkMeetingStop(draft, pendingMtg);
+      if (!ok) return;
       draft.meetings.unshift(pendingMtg);
       HELPER_ATTACHMENT = null;
       HELPER_SELECTED_STOP_ID = '';
@@ -5027,7 +5104,7 @@
       const stp = draft.stops.find(p => p.id === m.linkedStopId) || null;
       const lat = stp ? Number(stp.lat).toFixed(6) : '';
       const lng = stp ? Number(stp.lng).toFixed(6) : '';
-      const arrTime = stp ? (stp.t || '') : '';
+      const arrTime = m.meetingTime || (stp ? (stp.t || '') : '');
       const mType = m.meetingType || 'Existing Customer Meeting';
       const visit = {
         recordId: m.id || D.uid('visit'), id: st.visits.length,

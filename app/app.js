@@ -8,6 +8,12 @@
   const M = global.IKAN_MGMT;
 
   function resolveDirectUser() {
+    if (D.PORTAL_MODE === 'manual') {
+      const directId = String(global.__IKAN_DIRECT_USER__ || '').trim().toLowerCase();
+      if (!directId) return null;
+      const sp = D.getActiveEmployees().find(e => e.id === directId);
+      return sp ? { ...sp, role: 'manual_helper', isDirectLink: true } : null;
+    }
     if (D.PORTAL_MODE === 'sales') {
       const directId = String(global.__IKAN_DIRECT_USER__ || '').trim().toLowerCase();
       if (!directId) return null;
@@ -30,6 +36,7 @@
   }
 
   const DIRECT_ADMIN_USER = global.__IKAN_DIRECT_ADMIN__ ? { id: 'ikan_sysadmin', name: 'Administrator', role: 'admin', isHiddenAdmin: true, isDirectLink: true } : null;
+  const DIRECT_MANUAL_USER = D.PORTAL_MODE === 'manual' ? resolveDirectUser() : null;
   const DIRECT_SALES_USER = D.PORTAL_MODE === 'sales' ? resolveDirectUser() : null;
   const URL_HELPER_EMP = (() => {
     try {
@@ -39,7 +46,7 @@
   })();
 
   const CTX = {
-    user: DIRECT_ADMIN_USER || DIRECT_SALES_USER || D.loadSession() || resolveDirectUser(),
+    user: DIRECT_ADMIN_USER || DIRECT_MANUAL_USER || DIRECT_SALES_USER || D.loadSession() || resolveDirectUser(),
     page: '',
     loginError: '',
     mobileMenu: false,
@@ -70,6 +77,7 @@
     if (!user) return '';
     if (D.PORTAL_MODE === 'tv') return 'tv';
     if (D.PORTAL_MODE === 'map') return 'live';
+    if (D.PORTAL_MODE === 'manual' || user.role === 'manual_helper') return 'manual';
     if (D.PORTAL_MODE === 'accounts' || user.role === 'accounts') return 'accounts';
     if (user.role === 'salesperson') return 'home';
     if (user.role === 'admin' && URL_HELPER_EMP) return 'helper';
@@ -81,6 +89,12 @@
     const st = D.getState();
     const pendLeave = st.leaveRequests.filter(r => r.status === 'Pending').length;
     const openTasks = st.tasks.filter(t => !['Completed', 'Cancelled'].includes(t.status) && (user.role !== 'salesperson' || t.salespersonId === user.id)).length;
+
+    if (D.PORTAL_MODE === 'manual' || user.role === 'manual_helper') {
+      return [
+        { id: 'manual', label: 'Manual Entry & Route Form', pages: ['manual'] }
+      ];
+    }
 
     if (D.PORTAL_MODE === 'map') {
       return [
@@ -140,6 +154,7 @@
       case 'products': return M.renderTasksView(CTX);
       case 'chat': return M.renderIndividualChats(CTX);
       case 'helper': return M.renderAdminHelperForm(CTX);
+      case 'manual': return M.renderManualPersonPortal(CTX);
       case 'settings': return M.renderAdminSettings(CTX);
       default: return u.role === 'salesperson' ? S.renderSalesHome(CTX) : M.renderMgmtOverview(CTX);
     }
@@ -174,6 +189,7 @@
     const st = D.getState();
     const portalTitle = {
       sales: 'Sales Team Portal',
+      manual: 'Manual Entry & Route Portal',
       management: 'Management Dashboard',
       accounts: 'Accounts Portal',
       map: 'Field Route Map',
@@ -219,7 +235,7 @@
           <div class="topbar-meta">
             <span class="topbar-pill hide-mobile">${st.settings.appsScriptUrl ? (st.syncPending ? 'Offline' : 'Cloud Synced') : 'Local'}</span>
             <button type="button" class="topbar-btn" onclick="IKAN_APP.openNotifications()">Alerts (${alerts.length})</button>
-            ${(DIRECT_SALES_USER || DIRECT_ADMIN_USER) ? '' : '<button type="button" class="topbar-btn" onclick="IKAN_APP.logout()">Sign Out</button>'}
+            ${(DIRECT_SALES_USER || DIRECT_ADMIN_USER || DIRECT_MANUAL_USER) ? '' : '<button type="button" class="topbar-btn" onclick="IKAN_APP.logout()">Sign Out</button>'}
           </div>
         </header>
 

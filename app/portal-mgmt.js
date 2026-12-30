@@ -4025,21 +4025,92 @@
   }
 
   // =========================================================
-  // ADMIN ALL-IN-ONE MANUAL ENTRY HELPER FORM (Adil / Ajay / Jenny)
-  // Single page to update Attendance, Map Routes, Meeting Report (+ Attachment), Leave & Sales Performance
+  // STANDALONE PER-PERSON MANUAL ENTRY PORTALS (/adil-manual/, /ajay-manual/, /jenny-manual/)
+  // + ADMIN QUICK MANUAL ENTRY FORM
+  // Editable Attendance (Scroll-Down Time), Editable Map Route (+ Live Map Preview),
+  // Editable Meeting Report (+ Attachment), Apply-Only Leave (2025-2030, NO Edit/Delete), NO Sales Performance
   // =========================================================
   let HELPER_ATTACHMENT = null;
+
+  function isManualAllowed(empId) {
+    const u = global.IKAN_APP && global.IKAN_APP.getUser();
+    if (!u) return false;
+    if (u.role === 'admin') return true;
+    return u.role === 'manual_helper' && u.id === empId;
+  }
+
+  function manualActorLabel(empId) {
+    const u = global.IKAN_APP && global.IKAN_APP.getUser();
+    if (u && u.role === 'admin') return 'admin';
+    const emp = D.getAllEmployees().find(e => e.id === empId);
+    return emp ? emp.name : (u ? u.name : 'Manual');
+  }
 
   function parseCoordsOrUrl(text) {
     const s = String(text || '').trim();
     if (!s) return null;
-    // Match Google Maps @lat,lng or q=lat,lng or plain "lat, lng"
     const m = s.match(/(-?\d{1,2}\.\d{3,8})\s*,\s*(-?\d{1,3}\.\d{3,8})/);
     if (m) {
       const lat = Number(m[1]), lng = Number(m[2]);
       if (!isNaN(lat) && !isNaN(lng) && Math.abs(lat) <= 90 && Math.abs(lng) <= 180) return { lat, lng };
     }
     return null;
+  }
+
+  function renderTimeDropdowns(prefix, hhmm, allowBlank) {
+    const clean = String(hhmm || '').trim();
+    const parts = /^\d{2}:\d{2}/.test(clean) ? clean.slice(0, 5).split(':') : ['', ''];
+    const curH = parts[0], curM = parts[1];
+    const hours = Array.from({ length: 24 }, (_, i) => String(i).padStart(2, '0'));
+    const mins = Array.from({ length: 60 }, (_, i) => String(i).padStart(2, '0'));
+    return `
+      <div style="display:grid;grid-template-columns:1fr auto 1fr;gap:6px;align-items:center">
+        <select name="${prefix}_h" aria-label="${prefix} hour" style="padding:8px 6px">
+          ${allowBlank ? `<option value="" ${!curH ? 'selected' : ''}>Not Ended</option>` : ''}
+          ${hours.map(h => `<option value="${h}" ${h === curH ? 'selected' : ''}>${h}</option>`).join('')}
+        </select>
+        <strong style="color:var(--muted)">:</strong>
+        <select name="${prefix}_m" aria-label="${prefix} minute" style="padding:8px 6px">
+          ${allowBlank ? `<option value="" ${!curH ? 'selected' : ''}>--</option>` : ''}
+          ${mins.map(m => `<option value="${m}" ${m === curM ? 'selected' : ''}>${m}</option>`).join('')}
+        </select>
+      </div>
+    `;
+  }
+
+  function readTimeDropdowns(fd, prefix, fallback) {
+    const h = String(fd[prefix + '_h'] || '').trim();
+    const m = String(fd[prefix + '_m'] || '').trim();
+    if (!h) return fallback || '';
+    return `${h}:${m || '00'}`;
+  }
+
+  function renderManualDateDropdowns(prefix, defaultIso) {
+    const iso = (defaultIso || D.todayIso()).slice(0, 10);
+    const [yy, mm, dd] = iso.split('-').map(Number);
+    const years = [2025, 2026, 2027, 2028, 2029, 2030];
+    const days = Array.from({ length: 31 }, (_, i) => i + 1);
+    return `
+      <div style="display:grid;grid-template-columns:64px 1fr 78px;gap:5px">
+        <select name="${prefix}_d" aria-label="${prefix} day" style="padding:8px 5px">
+          ${days.map(d => `<option value="${String(d).padStart(2, '0')}" ${d === dd ? 'selected' : ''}>${String(d).padStart(2, '0')}</option>`).join('')}
+        </select>
+        <select name="${prefix}_m" aria-label="${prefix} month" style="padding:8px 5px">
+          ${D.MONTHS.map((m, i) => `<option value="${String(i + 1).padStart(2, '0')}" ${(i + 1) === mm ? 'selected' : ''}>${m}</option>`).join('')}
+        </select>
+        <select name="${prefix}_y" aria-label="${prefix} year" style="padding:8px 5px">
+          ${years.map(y => `<option value="${y}" ${y === yy ? 'selected' : ''}>${y}</option>`).join('')}
+        </select>
+      </div>
+    `;
+  }
+
+  function readManualDateDropdowns(fd, prefix) {
+    const y = Number(fd[prefix + '_y'] || D.todayIso().slice(0, 4));
+    const m = Number(fd[prefix + '_m'] || D.todayIso().slice(5, 7));
+    const maxD = new Date(Date.UTC(y, m, 0)).getUTCDate();
+    const d = Math.min(maxD, Math.max(1, Number(fd[prefix + '_d'] || 1)));
+    return `${y}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
   }
 
   function ensureHelperAttendance(empId, dateIso, startTime) {
@@ -4052,7 +4123,7 @@
         startTime: sTime, endTime: '', lateMinutes: D.calcLateMinutes(sTime, st.settings),
         workLocation: 'In office', insideOffice: true,
         fieldTrips: [], detectedStops: [], personalDeductions: [], routePoints: [],
-        events: [{ time: sTime, label: 'Start Work (Entered via Admin Helper)', mode: 'MANUAL', status: 'In Office' }],
+        events: [{ time: sTime, label: 'Start Work (Manual Entry)', mode: 'MANUAL', status: 'In Office' }],
         outsideMinutes: 0, travelDistanceM: 0
       };
       st.attendance.unshift(att);
@@ -4082,7 +4153,6 @@
       att.insideOffice = Boolean(last.insideOffice);
       att.workLocation = att.endTime ? 'Work Completed' : (last.insideOffice ? 'In office' : 'Field');
     }
-    // Rebuild Field Trips cleanly from outside segments
     const trips = [];
     let cur = null;
     pts.forEach(p => {
@@ -4108,78 +4178,82 @@
     att.outsideMinutes = trips.reduce((s, tr) => s + (tr.returnTime ? D.minsBetween(tr.departTime, tr.returnTime) : D.minsBetween(tr.departTime, att.endTime || D.nowTimeHm())), 0);
   }
 
-  function renderAdminHelperForm(ctx) {
-    if (ctx.user.role !== 'admin') return `<div class="card"><p class="muted">Administrator access required.</p></div>`;
+  function renderManualWorkForm(ctx, empId, isStandalone) {
     const st = D.getState();
     const emps = D.getActiveEmployees();
-    const empId = emps.some(e => e.id === ctx.helperEmp) ? ctx.helperEmp : emps[0].id;
     const emp = emps.find(e => e.id === empId) || emps[0];
     const selDate = ctx.helperDate || D.todayIso();
-    const att = st.attendance.find(a => a.salespersonId === empId && a.date === selDate) || null;
+    const att = st.attendance.find(a => a.salespersonId === emp.id && a.date === selDate) || null;
     const routePts = att ? (att.routePoints || []) : [];
-    const dayVisits = st.visits.filter(v => v.salespersonId === empId && v.date === selDate);
+    const dayVisits = st.visits.filter(v => v.salespersonId === emp.id && v.date === selDate);
+    const empLeaves = st.leaveRequests.filter(r => r.salespersonId === emp.id);
     const companyTypes = st.settings.companyTypes || [];
     const mtgGroups = st.settings.meetingCategories || [];
     const customers = st.customers || [];
-    const years = [...new Set([...(D.SUPPORTED_YEARS || ['2025', '2026', '2027', '2028', '2029', '2030']), ...Object.keys(st.salesData || {})])].sort();
-    const sYr = ctx.helperSalesYear || '2026';
-    const sMo = Number(ctx.helperSalesMonth != null ? ctx.helperSalesMonth : (Number(D.todayIso().slice(5, 7)) - 1));
-    const sRec = (st.salesData[sYr] && st.salesData[sYr][empId]) || D.createEmptySalesRec();
-    const curActual = sRec.monthlyActuals[sMo];
-    const curTarget = sRec.monthlyTargets[sMo];
+    const mapPins = routePts.map((pt, idx) => ({
+      lat: Number(pt.lat), lng: Number(pt.lng),
+      label: `${pt.t ? pt.t + ' · ' : ''}${pt.label || pt.placeName || 'Stop'}`,
+      color: pt.insideOffice ? '#15803d' : (idx === routePts.length - 1 ? '#ca1933' : '#2563eb')
+    }));
 
     return `
-      <!-- Top Selector: Pick Salesperson (Adil | Ajay | Jenny) & Date -->
+      <!-- Top Header Banner -->
       <div class="card card-dark between mb-16" style="gap:12px">
         <div class="row" style="gap:12px">
           ${S.avatarHtml(emp.id, 'avatar-lg')}
           <div>
-            <h2 style="font-size:21px;margin:0">Quick Manual Entry Form — ${D.esc(emp.name)}</h2>
-            <small>Fill Attendance, Map Routes, Meeting Report, Leave &amp; Sales Performance in one place — updates Dashboard &amp; Cloud automatically</small>
+            <h2 style="font-size:21px;margin:0">${D.esc(emp.name.toUpperCase())} — Manual Daily Entry &amp; Route Form</h2>
+            <small>Fill Attendance, Map Route Stops, Meeting Reports &amp; Leave — updates main Management Dashboard automatically</small>
           </div>
         </div>
-        <div class="row" style="gap:8px">
-          ${emps.map(e => `
-            <button type="button" class="${e.id === empId ? 'btn-green' : ''}" style="${e.id !== empId ? 'background:rgba(255,255,255,0.12);color:#fff;border-color:rgba(255,255,255,0.25)' : ''}" onclick="IKAN_APP.setFilter('helperEmp','${e.id}')">
-              ${S.avatarHtml(e.id, 'avatar-sm')}<span>${D.esc(e.name)}</span>
-            </button>
-          `).join('')}
-        </div>
+        ${!isStandalone ? `
+          <div class="row" style="gap:8px">
+            ${emps.map(e => `
+              <button type="button" class="${e.id === emp.id ? 'btn-green' : ''}" style="${e.id !== emp.id ? 'background:rgba(255,255,255,0.12);color:#fff;border-color:rgba(255,255,255,0.25)' : ''}" onclick="IKAN_APP.setFilter('helperEmp','${e.id}')">
+                ${S.avatarHtml(e.id, 'avatar-sm')}<span>${D.esc(e.name)}</span>
+              </button>
+            `).join('')}
+          </div>
+        ` : `<span class="badge ${att ? (att.endTime ? 'badge-slate' : 'badge-green') : 'badge-amber'}">${att ? (att.endTime ? `Completed ${att.startTime}–${att.endTime}` : `Active since ${att.startTime}`) : 'Not Started'}</span>`}
       </div>
 
+      <!-- Working Date Bar -->
       <div class="card mb-16" style="padding:12px 16px">
         <div class="between" style="gap:10px">
           <div class="row" style="gap:10px">
             <label style="font-size:13px;font-weight:700;color:var(--navy-900)">Working Date:</label>
             <input type="date" value="${D.esc(selDate)}" min="2025-01-01" max="2030-12-31" onchange="IKAN_APP.setFilter('helperDate', this.value)" style="width:auto">
-            <span class="badge ${att ? (att.endTime ? 'badge-slate' : 'badge-green') : 'badge-amber'}">${att ? (att.endTime ? `Shift ${att.startTime} – ${att.endTime}` : `Active since ${att.startTime}`) : 'No shift saved for this date'}</span>
+            <span class="badge ${att ? (att.endTime ? 'badge-slate' : 'badge-green') : 'badge-amber'}">${att ? (att.endTime ? `Shift ${att.startTime} – ${att.endTime}` : `Active since ${att.startTime}`) : 'No shift saved yet'}</span>
           </div>
-          <div class="row" style="gap:6px">
-            <button type="button" class="btn-sm" onclick="IKAN_APP.setFilter('liveEmpFilter','${empId}');IKAN_MGMT.selectTravelCalDate('liveDate','liveCalYm','${selDate}');IKAN_APP.nav('live')">View ${D.esc(emp.name)} on Map →</button>
-            <button type="button" class="btn-sm btn-primary" onclick="IKAN_APP.setFilter('dashFocus','${empId}');IKAN_APP.nav('overview')">View ${D.esc(emp.name)} Dashboard →</button>
-          </div>
+          ${!isStandalone ? `
+            <div class="row" style="gap:6px">
+              <button type="button" class="btn-sm" onclick="IKAN_APP.setFilter('liveEmpFilter','${emp.id}');IKAN_MGMT.selectTravelCalDate('liveDate','liveCalYm','${selDate}');IKAN_APP.nav('live')">View ${D.esc(emp.name)} on Map →</button>
+              <button type="button" class="btn-sm btn-primary" onclick="IKAN_APP.setFilter('dashFocus','${emp.id}');IKAN_APP.nav('overview')">View ${D.esc(emp.name)} Dashboard →</button>
+            </div>
+          ` : `<small class="muted">All entries sync live to Management Dashboard</small>`}
         </div>
       </div>
 
-      <!-- 1. ATTENDANCE & SHIFT (START WORK / END WORK) -->
-      <form class="card mb-16" onsubmit="IKAN_MGMT.saveHelperAttendance(event,'${empId}','${D.esc(selDate)}')">
-        <div class="between mb-12">
-          <div><h2>1 · Attendance &amp; Shift (${D.esc(emp.name)} · ${D.fmtDate(selDate)})</h2><small>Record Start Work, field status, or End Work when ${D.esc(emp.name)} reaches office</small></div>
-          <div class="row" style="gap:6px">
-            <button type="button" class="btn-sm btn-red" onclick="IKAN_MGMT.helperEndWorkNow('${empId}','${D.esc(selDate)}')">🏁 Reached Office — End Work Now</button>
+      <!-- 1. ATTENDANCE & SHIFT (SCROLL-DOWN START TIME & END TIME — FULLY EDITABLE) -->
+      <form class="card mb-16" id="helper-att-form" onsubmit="IKAN_MGMT.saveHelperAttendance(event,'${emp.id}','${D.esc(selDate)}')">
+        <div class="between mb-12" style="gap:10px">
+          <div>
+            <h2>1 · Attendance &amp; Shift (${D.esc(emp.name)} · ${D.fmtDate(selDate)})</h2>
+            <small>Scroll to choose Start Time &amp; End Time — edit anytime, updates main Management Dashboard instantly</small>
           </div>
+          <button type="button" class="btn-sm btn-red" onclick="IKAN_MGMT.helperEndWorkNow('${emp.id}','${D.esc(selDate)}')">🏁 Reached Office — End Work Now</button>
         </div>
         <div class="grid-form">
           <div class="field">
-            <label>Start Work Time</label>
-            <input type="time" name="startTime" value="${D.esc((att && att.startTime) || '07:00')}">
+            <label>Start Time (Scroll Hour : Min)</label>
+            ${renderTimeDropdowns('start', (att && att.startTime) || '07:00', false)}
           </div>
           <div class="field">
-            <label>End Work Time (blank if active)</label>
-            <input type="time" name="endTime" value="${D.esc((att && att.endTime) || '')}">
+            <label>End Time (Scroll Hour : Min)</label>
+            ${renderTimeDropdowns('end', (att && att.endTime) || '', true)}
           </div>
           <div class="field">
-            <label>Work Location</label>
+            <label>Work Status</label>
             <select name="workLocation">
               <option ${att && att.workLocation === 'In office' ? 'selected' : ''}>In office</option>
               <option ${att && att.workLocation === 'Field' ? 'selected' : ''}>Field</option>
@@ -4193,27 +4267,27 @@
         </div>
       </form>
 
-      <!-- 2. MANUAL MAP ROUTE & STOPS (SHOWS REAL ROAD ROUTE ON LIVE MAP!) -->
+      <!-- 2. MANUAL MAP ROUTE BUILDER (IKAN -> STOP 1 -> STOP 2 -> OFFICE · EVERY STOP EDITABLE + LIVE MAP PREVIEW) -->
       <div class="card mb-16">
-        <div class="between mb-12">
+        <div class="between mb-12" style="gap:10px">
           <div>
-            <h2>2 · Map Route &amp; Field Trip Stops (${routePts.length} stop${routePts.length === 1 ? '' : 's'}${att && att.travelDistanceM ? ' · ' + (att.travelDistanceM / 1000).toFixed(2) + ' km' : ''})</h2>
-            <small>Type any UAE area/place name (e.g. "Sharjah Industrial Area", "Palm Jumeirah") OR paste a Google Maps link / coordinates — route draws automatically on the Map!</small>
+            <h2>2 · Manual Map Route &amp; Stops (${routePts.length} stop${routePts.length === 1 ? '' : 's'}${att && att.travelDistanceM ? ' · ' + (att.travelDistanceM / 1000).toFixed(2) + ' km' : ''})</h2>
+            <small>Build the exact route (e.g., IKAN Office → Business Bay → Sharjah → Back to Office) — click <strong>Edit</strong> on any stop anytime</small>
           </div>
           <div class="row" style="gap:6px">
-            <button type="button" class="btn-sm btn-green" onclick="IKAN_MGMT.helperAddOfficeStop('${empId}','${D.esc(selDate)}','start')">🏢 + Start at IKAN Office</button>
-            <button type="button" class="btn-sm btn-red" onclick="IKAN_MGMT.helperAddOfficeStop('${empId}','${D.esc(selDate)}','end')">🏢 + Reached Office (End Trip)</button>
+            <button type="button" class="btn-sm btn-green" onclick="IKAN_MGMT.helperAddOfficeStop('${emp.id}','${D.esc(selDate)}','start')">🏢 + Start at IKAN Office</button>
+            <button type="button" class="btn-sm btn-red" onclick="IKAN_MGMT.helperAddOfficeStop('${emp.id}','${D.esc(selDate)}','end')">🏢 + Return to IKAN Office</button>
           </div>
         </div>
 
-        <form class="row mb-12" style="gap:8px;align-items:end;flex-wrap:wrap" onsubmit="IKAN_MGMT.helperAddRouteStop(event,'${empId}','${D.esc(selDate)}')">
-          <div class="field" style="width:125px;margin:0">
-            <label>Time</label>
-            <input type="time" name="stopTime" value="${D.esc(D.nowTimeHm())}">
+        <form class="row mb-12" style="gap:8px;align-items:end;flex-wrap:wrap" onsubmit="IKAN_MGMT.helperAddRouteStop(event,'${emp.id}','${D.esc(selDate)}')">
+          <div class="field" style="width:155px;margin:0">
+            <label>Time (Scroll)</label>
+            ${renderTimeDropdowns('stop', D.nowTimeHm(), false)}
           </div>
           <div class="field" style="flex:1;min-width:240px;margin:0">
-            <label>Place / Customer Area OR Google Maps Link / Lat, Lng</label>
-            <input type="text" name="placeQuery" placeholder="e.g., Sharjah Industrial Area 13  OR  Business Bay Dubai  OR  25.1865, 55.2744">
+            <label>Location / Area Name OR Google Maps Link / GPS</label>
+            <input type="text" name="placeQuery" placeholder="e.g., Business Bay Dubai  OR  Sharjah Industrial Area  OR  25.1865, 55.2744">
           </div>
           <div class="field" style="width:200px;margin:0">
             <label>Stop Note (Optional)</label>
@@ -4223,7 +4297,7 @@
         </form>
 
         ${routePts.length ? `
-          <div class="timeline">
+          <div class="timeline mb-12">
             ${routePts.map((pt, idx) => `
               <div class="timeline-row">
                 <span class="timeline-time">${D.esc(pt.t || '#' + (idx + 1))}</span>
@@ -4232,179 +4306,237 @@
                   <strong>${D.esc(pt.label || pt.placeName || 'Stop')}</strong>
                   <small style="display:block">${D.esc(pt.placeName || '')} (${Number(pt.lat).toFixed(5)}, ${Number(pt.lng).toFixed(5)})</small>
                 </div>
-                <div class="row" style="gap:6px">
-                  <a class="btn-sm" target="_blank" rel="noreferrer" href="https://www.google.com/maps?q=${pt.lat},${pt.lng}">Map ↗</a>
-                  <button type="button" class="btn-sm btn-red" onclick="IKAN_MGMT.helperRemoveRouteStop('${empId}','${D.esc(selDate)}',${idx})">Remove</button>
+                <div class="row" style="gap:5px">
+                  <button type="button" class="btn-sm btn-primary" onclick="IKAN_MGMT.openHelperEditStopModal('${emp.id}','${D.esc(selDate)}',${idx})">✎ Edit</button>
+                  <button type="button" class="btn-sm btn-red" onclick="IKAN_MGMT.helperRemoveRouteStop('${emp.id}','${D.esc(selDate)}',${idx})">Remove</button>
                 </div>
               </div>
             `).join('')}
           </div>
-        ` : `<p class="muted" style="margin:4px 0">No map stops added yet for ${D.esc(emp.name)} on ${D.fmtDate(selDate)}. Use the box above to add stops and build their route.</p>`}
+        ` : `<p class="muted mb-12" style="margin-top:4px">No route stops added yet for ${D.esc(emp.name)} on ${D.fmtDate(selDate)}. Tap <strong>+ Start at IKAN Office</strong> or type a location above.</p>`}
+
+        <div style="border-top:1px solid var(--border);padding-top:12px">
+          <div class="between mb-8">
+            <strong style="font-size:13px;color:var(--navy-900)">Live Route Map Preview (${D.esc(emp.name)} · ${D.fmtDate(selDate)})</strong>
+            <small class="muted">Exact same route shown on Management Dashboard</small>
+          </div>
+          ${renderStreetMapSlot('helper-route-map', mapPins, 330, true)}
+        </div>
       </div>
 
-      <!-- 3. MEETING / VISIT REPORT FORM (EXACT SAME SIMPLE FORM AS SALESPERSON — ZERO * REQUIRED LOCKS) -->
-      <form class="card mb-16" id="helper-meeting-form" onsubmit="IKAN_MGMT.saveHelperMeeting(event,'${empId}','${D.esc(selDate)}')">
-        <div class="between mb-12">
+      <!-- 3. MEETING / VISIT REPORT FORM (ZERO * REQUIRED + ATTACHMENT + EDITABLE SUBMITTED VISITS) -->
+      <div class="card mb-16">
+        <form id="helper-meeting-form" onsubmit="IKAN_MGMT.saveHelperMeeting(event,'${emp.id}','${D.esc(selDate)}')">
+          <div class="between mb-12">
+            <div>
+              <h2>3 · Meeting / Visit Report (${D.esc(emp.name)})</h2>
+              <small>Same easy form as Sales Team portal (no required * locks) · updates Visit Reports &amp; Management Dashboard automatically</small>
+            </div>
+            <span class="badge badge-blue">${dayVisits.length} visit(s) on ${D.fmtDate(selDate)}</span>
+          </div>
+
+          <div class="grid-form">
+            <div class="field">
+              <label>Company Name</label>
+              <input type="text" name="companyName" list="helper-cust-list" placeholder="Search or enter company..." onchange="IKAN_MGMT.helperAutofillClient(this.form, this.value)">
+              <datalist id="helper-cust-list">${customers.map(c => `<option value="${D.esc(c.companyName)}"></option>`).join('')}</datalist>
+            </div>
+            <div class="field">
+              <label>Company Type</label>
+              <select name="companyType">
+                <option value="">Select type</option>
+                ${companyTypes.map(t => `<option>${D.esc(t)}</option>`).join('')}
+              </select>
+            </div>
+            <div class="field">
+              <label>Person Name</label>
+              <input type="text" name="personName" placeholder="Contact person">
+            </div>
+            <div class="field">
+              <label>Designation</label>
+              <input type="text" name="designation" placeholder="Designation">
+            </div>
+
+            <div class="field">
+              <label>Country Code</label>
+              <input type="text" name="countryCode" value="+971">
+            </div>
+            <div class="field">
+              <label>Contact Number</label>
+              <input type="tel" name="contactNumber" placeholder="Phone number">
+            </div>
+            <div class="field">
+              <label>Email Address</label>
+              <input type="email" name="emailId" placeholder="name@company.com">
+            </div>
+            <div class="field">
+              <label>Meeting Type</label>
+              <select name="meetingType">
+                ${mtgGroups.map(g => `<optgroup label="${D.esc(g.group)}">${g.items.map(it => `<option value="${D.esc(it)}" ${it === 'Existing Customer Meeting' ? 'selected' : ''}>${D.esc(it)}</option>`).join('')}</optgroup>`).join('')}
+              </select>
+            </div>
+
+            <div class="field span-4">
+              <label>Description / Details</label>
+              <textarea name="description" placeholder="Key technical, project, or commercial discussion details..."></textarea>
+            </div>
+
+            <div class="field span-2">
+              <label>Attachment (Image / PNG / PDF / Excel / Word)</label>
+              <input type="file" id="helper-attach-input" accept="image/*,.pdf,.xls,.xlsx,.csv,.doc,.docx" onchange="IKAN_MGMT.handleHelperAttachment(this.files && this.files[0])">
+              ${HELPER_ATTACHMENT ? `
+                <div class="row mt-8" style="gap:8px;padding:6px 10px;border:1px solid var(--border);border-radius:8px;background:#f8fafc;align-items:center">
+                  ${String(HELPER_ATTACHMENT.type || '').startsWith('image/') && HELPER_ATTACHMENT.dataUrl ? `<img src="${HELPER_ATTACHMENT.dataUrl}" alt="Preview" style="width:34px;height:34px;object-fit:cover;border-radius:5px">` : `<span>📎</span>`}
+                  <div style="flex:1;min-width:0"><strong style="font-size:12px;display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${D.esc(HELPER_ATTACHMENT.name)}</strong><small class="muted">${Math.max(1, Math.round((HELPER_ATTACHMENT.size || 0) / 1024))} KB</small></div>
+                  <button type="button" class="btn-sm btn-ghost" onclick="IKAN_MGMT.clearHelperAttachment()">✕ Remove</button>
+                </div>
+              ` : `<small class="muted">Optional · Photos, business cards, LPO, PDF, Excel, Word (max 1.5 MB)</small>`}
+            </div>
+            <div class="field span-2">
+              <label>Attachment Description (What is this file?)</label>
+              <input type="text" name="attachmentNote" placeholder="e.g., Site photo, Business card, LPO, BOQ...">
+            </div>
+
+            <div class="field span-4">
+              <label>Remarks</label>
+              <textarea name="remarks" style="min-height:55px" placeholder="Follow-up notes or next steps"></textarea>
+            </div>
+          </div>
+          <div class="between mt-12">
+            <small class="muted">Submitted under <strong>${D.esc(emp.name)}</strong> for ${D.fmtDate(selDate)}</small>
+            <button type="submit" class="btn-green btn-lg">Submit Meeting Report</button>
+          </div>
+        </form>
+
+        ${dayVisits.length ? `
+          <div style="border-top:1px solid var(--border);margin-top:16px;padding-top:14px">
+            <h3 class="mb-12">Submitted Visits on ${D.fmtDate(selDate)} (${dayVisits.length})</h3>
+            <div class="stack" style="gap:8px">
+              ${dayVisits.map(v => `
+                <div class="draft-card between" style="gap:10px">
+                  <div>
+                    <strong>${D.esc(v.companyName)}${v.attachment ? ' 📎' : ''}</strong>
+                    <small style="display:block">${D.esc(v.personName || '—')} · ${D.esc(v.meetingType)} (${D.esc(v.channel)})</small>
+                  </div>
+                  <div class="row" style="gap:6px">
+                    <button type="button" class="btn-sm" onclick="IKAN_MGMT.viewVisitDetail('${D.esc(v.recordId)}')">View</button>
+                    <button type="button" class="btn-sm btn-primary" onclick="IKAN_MGMT.openHelperEditVisitModal('${emp.id}','${D.esc(v.recordId)}')">✎ Edit</button>
+                    <button type="button" class="btn-sm btn-red" onclick="IKAN_MGMT.helperDeleteVisit('${emp.id}','${D.esc(v.recordId)}')">Delete</button>
+                  </div>
+                </div>
+              `).join('')}
+            </div>
+          </div>
+        ` : ''}
+      </div>
+
+      <!-- SAVE PROGRESS / EVENING END TRIP & UPDATE DASHBOARD BAR -->
+      <div class="card mb-16" style="background:linear-gradient(90deg,#f0f7ff,#f0fdf4);border:1.5px solid #93c5fd">
+        <div class="between" style="gap:12px;flex-wrap:wrap">
           <div>
-            <h2>3 · Submit Meeting / Visit Report for ${D.esc(emp.name)}</h2>
-            <small>Same easy form as Sales Team portal · ${dayVisits.length} visit(s) logged on ${D.fmtDate(selDate)} · updates Visit Reports &amp; Clients automatically</small>
+            <strong style="font-size:15px;color:var(--navy-900);display:block">Save During the Day → End Trip in the Evening</strong>
+            <small class="muted">Tap <strong>Save Progress</strong> anytime while filling details. Once back at office in the evening, tap <strong>End Trip &amp; Update Dashboard</strong> to finish the day and update the main Management Dashboard.</small>
           </div>
-          <span class="badge badge-blue">UPDATES DASHBOARD INSTANTLY</span>
-        </div>
-
-        <div class="grid-form">
-          <div class="field">
-            <label>Company Name</label>
-            <input type="text" name="companyName" list="helper-cust-list" placeholder="Search or enter company..." onchange="IKAN_MGMT.helperAutofillClient(this.form, this.value)">
-            <datalist id="helper-cust-list">${customers.map(c => `<option value="${D.esc(c.companyName)}"></option>`).join('')}</datalist>
-          </div>
-          <div class="field">
-            <label>Company Type</label>
-            <select name="companyType">
-              <option value="">Select type</option>
-              ${companyTypes.map(t => `<option>${D.esc(t)}</option>`).join('')}
-            </select>
-          </div>
-          <div class="field">
-            <label>Person Name</label>
-            <input type="text" name="personName" placeholder="Contact person">
-          </div>
-          <div class="field">
-            <label>Designation</label>
-            <input type="text" name="designation" placeholder="Designation">
-          </div>
-
-          <div class="field">
-            <label>Country Code</label>
-            <input type="text" name="countryCode" value="+971">
-          </div>
-          <div class="field">
-            <label>Contact Number</label>
-            <input type="tel" name="contactNumber" placeholder="Phone number">
-          </div>
-          <div class="field">
-            <label>Email Address</label>
-            <input type="email" name="emailId" placeholder="name@company.com">
-          </div>
-          <div class="field">
-            <label>Meeting Type</label>
-            <select name="meetingType">
-              ${mtgGroups.map(g => `<optgroup label="${D.esc(g.group)}">${g.items.map(it => `<option value="${D.esc(it)}" ${it === 'Existing Customer Meeting' ? 'selected' : ''}>${D.esc(it)}</option>`).join('')}</optgroup>`).join('')}
-            </select>
-          </div>
-
-          <div class="field span-4">
-            <label>Description / Details</label>
-            <textarea name="description" placeholder="Key technical, project, or commercial discussion details..."></textarea>
-          </div>
-
-          <div class="field span-2">
-            <label>Attachment (Image / PNG / PDF / Excel / Word)</label>
-            <input type="file" id="helper-attach-input" accept="image/*,.pdf,.xls,.xlsx,.csv,.doc,.docx" onchange="IKAN_MGMT.handleHelperAttachment(this.files && this.files[0])">
-            ${HELPER_ATTACHMENT ? `
-              <div class="row mt-8" style="gap:8px;padding:6px 10px;border:1px solid var(--border);border-radius:8px;background:#f8fafc;align-items:center">
-                ${String(HELPER_ATTACHMENT.type || '').startsWith('image/') && HELPER_ATTACHMENT.dataUrl ? `<img src="${HELPER_ATTACHMENT.dataUrl}" alt="Preview" style="width:34px;height:34px;object-fit:cover;border-radius:5px">` : `<span>📎</span>`}
-                <div style="flex:1;min-width:0"><strong style="font-size:12px;display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${D.esc(HELPER_ATTACHMENT.name)}</strong><small class="muted">${Math.max(1, Math.round((HELPER_ATTACHMENT.size || 0) / 1024))} KB</small></div>
-                <button type="button" class="btn-sm btn-ghost" onclick="IKAN_MGMT.clearHelperAttachment()">✕ Remove</button>
-              </div>
-            ` : `<small class="muted">Optional · Photos, business cards, LPO, PDF, Excel, Word (max 1.5 MB)</small>`}
-          </div>
-          <div class="field span-2">
-            <label>Attachment Description (What is this file?)</label>
-            <input type="text" name="attachmentNote" placeholder="e.g., Site photo, Business card, LPO, BOQ...">
-          </div>
-
-          <div class="field span-4">
-            <label>Remarks</label>
-            <textarea name="remarks" style="min-height:55px" placeholder="Follow-up notes or next steps"></textarea>
+          <div class="row" style="gap:10px">
+            <button type="button" class="btn-primary btn-lg" onclick="IKAN_MGMT.manualSaveProgress('${emp.id}','${D.esc(selDate)}')">💾 Save Progress</button>
+            <button type="button" class="btn-red btn-lg" onclick="IKAN_MGMT.manualEndDaySubmit('${emp.id}','${D.esc(selDate)}')">🏁 End Trip &amp; Update Dashboard</button>
           </div>
         </div>
-        <div class="between mt-12">
-          <small class="muted">Submitted under <strong>${D.esc(emp.name)}</strong> for ${D.fmtDate(selDate)}</small>
-          <button type="submit" class="btn-green btn-lg">Submit Meeting Report</button>
-        </div>
-      </form>
+      </div>
 
-      <!-- 4 & 5 SIDE BY SIDE: LEAVE / VACATION + SALES PERFORMANCE QUICK UPDATE -->
-      <div class="grid-2">
-        <form class="card" onsubmit="IKAN_MGMT.saveHelperLeave(event,'${empId}')">
-          <h2 class="mb-12">4 · Apply / Record Leave (${D.esc(emp.name)})</h2>
-          <div class="grid-2">
+      <!-- 4. LEAVE & VACATION (2025 - 2030 · APPLY ONLY — NO EDIT/DELETE OPTION) -->
+      <div class="card">
+        <form onsubmit="IKAN_MGMT.saveHelperLeave(event,'${emp.id}')">
+          <div class="between mb-12">
+            <div>
+              <h2>4 · Apply for Leave / Vacation (${D.esc(emp.name)})</h2>
+              <small>Scroll &amp; select dates (2025–2030) · submits directly to Management for approval</small>
+            </div>
+          </div>
+          <div class="grid-form">
             <div class="field">
               <label>Leave Type</label>
               <select name="type"><option>Annual Leave</option><option>Vacation</option><option>Sick Leave</option><option>Emergency Leave</option><option>Unpaid Leave</option></select>
             </div>
             <div class="field">
-              <label>Status</label>
-              <select name="status"><option>Approved</option><option>Pending</option></select>
+              <label>Start Date (Scroll)</label>
+              ${renderManualDateDropdowns('lvStart', selDate)}
             </div>
             <div class="field">
-              <label>Start Date</label>
-              <input type="date" name="startDate" value="${D.esc(selDate)}" min="2025-01-01" max="2030-12-31">
+              <label>End Date (Scroll)</label>
+              ${renderManualDateDropdowns('lvEnd', selDate)}
             </div>
             <div class="field">
-              <label>End Date</label>
-              <input type="date" name="endDate" value="${D.esc(selDate)}" min="2025-01-01" max="2030-12-31">
+              <label>Reason (omit medical details)</label>
+              <input type="text" name="reason" placeholder="Leave reason (optional)">
             </div>
           </div>
-          <div class="field"><label>Reason</label><input type="text" name="reason" placeholder="Leave reason (optional)"></div>
-          <div class="field"><label>Handover Notes</label><input type="text" name="handover" placeholder="Backup salesperson / notes (optional)"></div>
-          <button type="submit" class="btn-primary mt-8">Save Leave Request</button>
+          <div class="between mt-12" style="gap:10px">
+            <input type="text" name="handover" placeholder="Handover notes / backup salesperson (optional)" style="max-width:460px">
+            <button type="submit" class="btn-primary">Submit Leave Request</button>
+          </div>
         </form>
 
-        <form class="card" onsubmit="IKAN_MGMT.saveHelperSales(event,'${empId}')">
-          <h2 class="mb-12">5 · Sales Performance Update (${D.esc(emp.name)})</h2>
-          <div class="grid-2">
-            <div class="field">
-              <label>Year (2025–2030)</label>
-              <select name="year" onchange="IKAN_APP.setFilter('helperSalesYear', this.value)">
-                ${years.map(y => `<option value="${y}" ${y === sYr ? 'selected' : ''}>${y}</option>`).join('')}
-              </select>
-            </div>
-            <div class="field">
-              <label>Month</label>
-              <select name="month" onchange="IKAN_APP.setFilter('helperSalesMonth', Number(this.value))">
-                ${D.MONTHS.map((m, i) => `<option value="${i}" ${i === sMo ? 'selected' : ''}>${m}</option>`).join('')}
-              </select>
-            </div>
-            <div class="field">
-              <label>${D.MONTHS[sMo]} ${sYr} Actual (AED)</label>
-              <input type="number" step="0.01" name="monthlyActual" placeholder="Leave blank if not entered" value="${curActual !== null && curActual !== '' ? curActual : ''}">
-            </div>
-            <div class="field">
-              <label>${D.MONTHS[sMo]} ${sYr} Target (AED)</label>
-              <input type="number" step="0.01" name="monthlyTarget" placeholder="Monthly target" value="${curTarget !== null && curTarget !== '' ? curTarget : ''}">
+        ${empLeaves.length ? `
+          <div style="border-top:1px solid var(--border);margin-top:16px;padding-top:14px">
+            <h3 class="mb-12">Leave Requests (${empLeaves.length})</h3>
+            <div class="table-wrap">
+              <table>
+                <thead><tr><th>Type</th><th>Dates</th><th>Days</th><th>Reason</th><th>Status</th></tr></thead>
+                <tbody>
+                  ${empLeaves.map(r => `
+                    <tr>
+                      <td><strong>${D.esc(r.type)}</strong></td>
+                      <td>${D.fmtDate(r.startDate)} – ${D.fmtDate(r.endDate)}</td>
+                      <td><strong>${r.days}</strong></td>
+                      <td>${D.esc(r.reason || '—')}</td>
+                      <td><span class="badge ${r.status === 'Approved' ? 'badge-green' : (r.status === 'Rejected' ? 'badge-red' : 'badge-amber')}">${D.esc(r.status)}</span></td>
+                    </tr>
+                  `).join('')}
+                </tbody>
+              </table>
             </div>
           </div>
-          <div class="field">
-            <label>${sYr} Annual Target (AED)</label>
-            <input type="number" step="0.01" name="annualTarget" placeholder="Annual target" value="${sRec.annualTarget !== null && sRec.annualTarget !== '' ? sRec.annualTarget : ''}">
-          </div>
-          <button type="submit" class="btn-primary mt-8">Save Sales Performance</button>
-        </form>
+        ` : ''}
       </div>
     `;
   }
 
+  function renderManualPersonPortal(ctx) {
+    if (!ctx.user || (ctx.user.role !== 'manual_helper' && ctx.user.role !== 'admin')) {
+      return `<div class="card"><p class="muted">Authorized manual link required.</p></div>`;
+    }
+    return renderManualWorkForm(ctx, ctx.user.id, true);
+  }
+
+  function renderAdminHelperForm(ctx) {
+    if (ctx.user.role !== 'admin') return `<div class="card"><p class="muted">Administrator access required.</p></div>`;
+    const emps = D.getActiveEmployees();
+    const empId = emps.some(e => e.id === ctx.helperEmp) ? ctx.helperEmp : emps[0].id;
+    return renderManualWorkForm(ctx, empId, false);
+  }
+
   function saveHelperAttendance(e, empId, dateIso) {
     e.preventDefault();
-    if (global.IKAN_APP.getUser().role !== 'admin') return;
+    if (!isManualAllowed(empId)) return;
     const fd = Object.fromEntries(new FormData(e.target).entries());
     const emp = D.getAllEmployees().find(x => x.id === empId);
-    const att = ensureHelperAttendance(empId, dateIso, fd.startTime || '07:00');
-    att.startTime = fd.startTime || att.startTime || '07:00';
-    att.endTime = (fd.endTime || '').trim();
+    const startT = readTimeDropdowns(fd, 'start', '07:00');
+    const endT = readTimeDropdowns(fd, 'end', '');
+    const att = ensureHelperAttendance(empId, dateIso, startT);
+    att.startTime = startT;
+    att.endTime = endT;
     att.lateMinutes = D.calcLateMinutes(att.startTime, D.getState().settings);
     att.workLocation = att.endTime ? 'Work Completed' : (fd.workLocation || 'In office');
     att.insideOffice = att.workLocation !== 'Field';
     recalcHelperRouteStats(att);
-    D.saveState(`Admin updated attendance for ${emp ? emp.name : empId} (${dateIso})`, 'admin');
+    D.saveState(`Updated attendance for ${emp ? emp.name : empId} (${dateIso}: ${startT}${endT ? '–' + endT : ''})`, manualActorLabel(empId));
     S.toast(`Attendance saved for ${emp ? emp.name : empId} (${D.fmtDate(dateIso)}).`);
     global.IKAN_APP.render();
   }
 
   function helperEndWorkNow(empId, dateIso) {
-    if (global.IKAN_APP.getUser().role !== 'admin') return;
+    if (!isManualAllowed(empId)) return;
     const st = D.getState();
     const emp = D.getAllEmployees().find(x => x.id === empId);
     const t = D.nowTimeHm();
@@ -4416,15 +4548,15 @@
     if ((att.routePoints || []).length) {
       att.routePoints.push({ t, lat: oLat, lng: oLng, acc: 5, insideOffice: true, distM: 0, placeName: 'IKAN Office, Dubai', label: 'Reached Office — End Work' });
     }
-    att.events.push({ time: t, label: 'End Work — Reached Office (Admin Helper)', mode: 'MANUAL', status: 'Work Completed' });
+    att.events.push({ time: t, label: 'End Work — Reached Office', mode: 'MANUAL', status: 'Work Completed' });
     recalcHelperRouteStats(att);
-    D.saveState(`Admin ended work for ${emp ? emp.name : empId} at ${t}`, 'admin');
-    S.toast(`${emp ? emp.name : empId} marked End Work at ${t}.`);
+    D.saveState(`Ended work for ${emp ? emp.name : empId} at ${t}`, manualActorLabel(empId));
+    S.toast(`${emp ? emp.name : empId} marked End Work at ${t} — updated on Management Dashboard!`);
     global.IKAN_APP.render();
   }
 
   function helperAddOfficeStop(empId, dateIso, kind) {
-    if (global.IKAN_APP.getUser().role !== 'admin') return;
+    if (!isManualAllowed(empId)) return;
     const st = D.getState();
     const emp = D.getAllEmployees().find(x => x.id === empId);
     const t = D.nowTimeHm();
@@ -4435,65 +4567,127 @@
     att.routePoints.push({ t, lat: oLat, lng: oLng, acc: 5, insideOffice: true, distM: 0, placeName: 'IKAN Office, Dubai', label: lbl });
     att.events.push({ time: t, label: lbl, mode: 'MANUAL', status: 'In Office' });
     recalcHelperRouteStats(att);
-    D.saveState(`Admin added ${lbl} for ${emp ? emp.name : empId} (${dateIso})`, 'admin');
+    D.saveState(`Added ${lbl} for ${emp ? emp.name : empId} (${dateIso})`, manualActorLabel(empId));
     S.toast(`${lbl} added to route.`);
     global.IKAN_APP.render();
   }
 
-  async function helperAddRouteStop(e, empId, dateIso) {
-    e.preventDefault();
-    if (global.IKAN_APP.getUser().role !== 'admin') return;
-    const form = e.target;
-    const fd = Object.fromEntries(new FormData(form).entries());
-    const q = (fd.placeQuery || '').trim();
-    const t = (fd.stopTime || D.nowTimeHm()).slice(0, 5);
-    if (!q) return S.toast('Enter a UAE place name or paste Google Maps link / coordinates.', true);
-
-    let lat = null, lng = null, placeName = q;
+  async function resolvePlaceToCoords(queryText, fallbackLabel) {
+    const q = String(queryText || '').trim();
     const parsed = parseCoordsOrUrl(q);
     if (parsed) {
-      lat = parsed.lat; lng = parsed.lng;
-      placeName = (fd.stopLabel || '').trim() || `${lat.toFixed(5)}, ${lng.toFixed(5)}`;
-    } else {
-      S.toast('Finding location on Dubai / UAE map...');
-      try {
-        const res = await fetch(`https://nominatim.openstreetmap.org/search?format=json&limit=1&countrycodes=ae&q=${encodeURIComponent(q)}`, { headers: { Accept: 'application/json' } });
-        const arr = await res.json();
-        if (Array.isArray(arr) && arr.length) {
-          lat = Number(arr[0].lat);
-          lng = Number(arr[0].lon);
-          placeName = String(arr[0].display_name || q).split(',').slice(0, 3).join(', ');
-        } else {
-          return S.toast(`Location "${q}" not found in UAE — try adding "Dubai" or "Sharjah", or paste coordinates.`, true);
-        }
-      } catch {
-        return S.toast('Could not search map online — paste lat, lng (e.g. 25.1865, 55.2744).', true);
-      }
+      return { lat: parsed.lat, lng: parsed.lng, placeName: (fallbackLabel || '').trim() || `${parsed.lat.toFixed(5)}, ${parsed.lng.toFixed(5)}` };
     }
+    const res = await fetch(`https://nominatim.openstreetmap.org/search?format=json&limit=1&countrycodes=ae&q=${encodeURIComponent(q)}`, { headers: { Accept: 'application/json' } });
+    const arr = await res.json();
+    if (Array.isArray(arr) && arr.length) {
+      return {
+        lat: Number(arr[0].lat),
+        lng: Number(arr[0].lon),
+        placeName: String(arr[0].display_name || q).split(',').slice(0, 3).join(', ')
+      };
+    }
+    return null;
+  }
+
+  async function helperAddRouteStop(e, empId, dateIso) {
+    e.preventDefault();
+    if (!isManualAllowed(empId)) return;
+    const fd = Object.fromEntries(new FormData(e.target).entries());
+    const q = (fd.placeQuery || '').trim();
+    const t = readTimeDropdowns(fd, 'stop', D.nowTimeHm());
+    if (!q) return S.toast('Enter a UAE place name or paste Google Maps link / coordinates.', true);
+
+    let loc = null;
+    try {
+      if (!parseCoordsOrUrl(q)) S.toast('Finding location on Dubai / UAE map...');
+      loc = await resolvePlaceToCoords(q, fd.stopLabel);
+    } catch {
+      return S.toast('Could not search map online — paste lat, lng (e.g. 25.1865, 55.2744).', true);
+    }
+    if (!loc) return S.toast(`Location "${q}" not found in UAE — try adding "Dubai" or "Sharjah", or paste coordinates.`, true);
 
     const st = D.getState();
     const emp = D.getAllEmployees().find(x => x.id === empId);
     const oLat = Number(st.settings.officeLat || 25.1080264), oLng = Number(st.settings.officeLng || 55.2265437);
-    const distM = Math.round(D.distanceMetres(oLat, oLng, lat, lng));
+    const distM = Math.round(D.distanceMetres(oLat, oLng, loc.lat, loc.lng));
     const insideOffice = distM <= Number(st.settings.geofenceRadiusM || 50);
     const att = ensureHelperAttendance(empId, dateIso, t);
     att.routePoints = att.routePoints || [];
-    const lbl = (fd.stopLabel || '').trim() || placeName;
-    att.routePoints.push({ t, lat, lng, acc: 10, insideOffice, distM, placeName, label: lbl });
-    att.events.push({ time: t, label: `Route Stop: ${lbl}`, mode: 'MANUAL', status: insideOffice ? 'In Office' : 'Field Work', lat: lat.toFixed(6), lng: lng.toFixed(6) });
+    const lbl = (fd.stopLabel || '').trim() || loc.placeName;
+    att.routePoints.push({ t, lat: loc.lat, lng: loc.lng, acc: 10, insideOffice, distM, placeName: loc.placeName, label: lbl });
+    att.events.push({ time: t, label: `Route Stop: ${lbl}`, mode: 'MANUAL', status: insideOffice ? 'In Office' : 'Field Work', lat: loc.lat.toFixed(6), lng: loc.lng.toFixed(6) });
     recalcHelperRouteStats(att);
-    D.saveState(`Admin added map stop "${lbl}" for ${emp ? emp.name : empId} (${dateIso})`, 'admin');
-    S.toast(`Added "${placeName}" to ${emp ? emp.name : empId}’s route!`);
+    D.saveState(`Added map stop "${lbl}" for ${emp ? emp.name : empId} (${dateIso})`, manualActorLabel(empId));
+    S.toast(`Added "${loc.placeName}" to ${emp ? emp.name : empId}’s route!`);
+    global.IKAN_APP.render();
+  }
+
+  function openHelperEditStopModal(empId, dateIso, idx) {
+    if (!isManualAllowed(empId)) return;
+    const att = D.getState().attendance.find(a => a.salespersonId === empId && a.date === dateIso);
+    const pt = att && att.routePoints && att.routePoints[idx];
+    if (!pt) return;
+    S.openModal(`Edit Route Stop #${idx + 1}`, `
+      <form onsubmit="IKAN_MGMT.saveHelperEditedStop(event,'${empId}','${D.esc(dateIso)}',${idx})">
+        <div class="field">
+          <label>Stop Time (Scroll Hour : Min)</label>
+          ${renderTimeDropdowns('editStop', pt.t || '09:00', false)}
+        </div>
+        <div class="field">
+          <label>Place / Area Name OR Google Maps Link / Lat, Lng</label>
+          <input type="text" name="placeQuery" value="${D.esc(pt.placeName || '')}" placeholder="Type new area name or leave unchanged">
+          <small class="muted">Current GPS: ${Number(pt.lat).toFixed(5)}, ${Number(pt.lng).toFixed(5)}</small>
+        </div>
+        <div class="field">
+          <label>Stop Label / Note</label>
+          <input type="text" name="stopLabel" value="${D.esc(pt.label || '')}" placeholder="e.g., Client visit — Emaar">
+        </div>
+        <button type="submit" class="btn-primary">Save Stop Changes</button>
+      </form>
+    `);
+  }
+
+  async function saveHelperEditedStop(e, empId, dateIso, idx) {
+    e.preventDefault();
+    if (!isManualAllowed(empId)) return;
+    const st = D.getState();
+    const att = st.attendance.find(a => a.salespersonId === empId && a.date === dateIso);
+    const pt = att && att.routePoints && att.routePoints[idx];
+    if (!pt) return;
+    const fd = Object.fromEntries(new FormData(e.target).entries());
+    pt.t = readTimeDropdowns(fd, 'editStop', pt.t || '09:00');
+    const newQ = (fd.placeQuery || '').trim();
+    if (newQ && newQ !== (pt.placeName || '').trim()) {
+      try {
+        const loc = await resolvePlaceToCoords(newQ, fd.stopLabel);
+        if (loc) {
+          pt.lat = loc.lat; pt.lng = loc.lng; pt.placeName = loc.placeName;
+          const oLat = Number(st.settings.officeLat || 25.1080264), oLng = Number(st.settings.officeLng || 55.2265437);
+          pt.distM = Math.round(D.distanceMetres(oLat, oLng, loc.lat, loc.lng));
+          pt.insideOffice = pt.distM <= Number(st.settings.geofenceRadiusM || 50);
+        } else {
+          return S.toast(`Location "${newQ}" not found in UAE — try adding "Dubai" or "Sharjah", or paste coordinates.`, true);
+        }
+      } catch {
+        return S.toast('Could not search map online — paste lat, lng.', true);
+      }
+    }
+    pt.label = (fd.stopLabel || '').trim() || pt.placeName || pt.label;
+    recalcHelperRouteStats(att);
+    D.saveState(`Edited route stop #${idx + 1} (${dateIso})`, manualActorLabel(empId));
+    document.getElementById('ikan-modal').close();
+    S.toast('Route stop updated!');
     global.IKAN_APP.render();
   }
 
   function helperRemoveRouteStop(empId, dateIso, idx) {
-    if (global.IKAN_APP.getUser().role !== 'admin') return;
+    if (!isManualAllowed(empId)) return;
     const att = D.getState().attendance.find(a => a.salespersonId === empId && a.date === dateIso);
     if (!att || !att.routePoints) return;
     att.routePoints.splice(idx, 1);
     recalcHelperRouteStats(att);
-    D.saveState(`Admin removed route stop #${idx + 1} (${dateIso})`, 'admin');
+    D.saveState(`Removed route stop #${idx + 1} (${dateIso})`, manualActorLabel(empId));
     S.toast('Route stop removed.');
     global.IKAN_APP.render();
   }
@@ -4569,7 +4763,7 @@
 
   function saveHelperMeeting(e, empId, dateIso) {
     e.preventDefault();
-    if (global.IKAN_APP.getUser().role !== 'admin') return;
+    if (!isManualAllowed(empId)) return;
     const fd = Object.fromEntries(new FormData(e.target).entries());
     const hasAny = (fd.companyName || '').trim() || (fd.personName || '').trim() || (fd.description || '').trim() || (fd.remarks || '').trim() || (fd.attachmentNote || '').trim() || HELPER_ATTACHMENT;
     if (!hasAny) return S.toast('Enter at least one detail or attachment before submitting.', true);
@@ -4601,54 +4795,177 @@
     D.upsertCustomerFromVisit(visit);
     if (att) att.events.push({ time: D.nowTimeHm(), label: `Meeting report submitted (${visit.companyName})`, mode: 'MANUAL', status: visit.channel, lat, lng });
     HELPER_ATTACHMENT = null;
-    D.saveState(`Admin submitted meeting report for ${emp.name} (${visit.companyName})`, 'admin');
+    D.addNotification('management', '', `${emp.name} submitted meeting report (${visit.companyName})`);
+    D.saveState(`Submitted meeting report for ${emp.name} (${visit.companyName})`, manualActorLabel(empId));
     S.toast(`Meeting report for ${emp.name} (${visit.companyName}) saved!`);
+    global.IKAN_APP.render();
+  }
+
+  function openHelperEditVisitModal(empId, recordId) {
+    if (!isManualAllowed(empId)) return;
+    const v = D.getState().visits.find(x => x.recordId === recordId && x.salespersonId === empId);
+    if (!v) return;
+    S.openModal(`Edit Meeting · ${v.companyName}`, `
+      <form onsubmit="IKAN_MGMT.saveHelperEditedVisit(event,'${empId}','${D.esc(v.recordId)}')">
+        <div class="grid-2">
+          <div class="field"><label>Date</label><input type="date" name="date" value="${D.esc(v.date)}"></div>
+          <div class="field"><label>Company Name</label><input name="companyName" value="${D.esc(v.companyName)}"></div>
+          <div class="field"><label>Company Type</label><input name="companyType" value="${D.esc(v.companyType || '')}"></div>
+          <div class="field"><label>Contact Person</label><input name="personName" value="${D.esc(v.personName || '')}"></div>
+          <div class="field"><label>Designation</label><input name="designation" value="${D.esc(v.designation || '')}"></div>
+          <div class="field"><label>Phone</label><input name="contactNumber" value="${D.esc(v.contactNumber || '')}"></div>
+          <div class="field"><label>Email</label><input name="emailId" value="${D.esc(v.emailId || '')}"></div>
+          <div class="field"><label>Meeting Type</label><input name="meetingType" value="${D.esc(v.meetingType || '')}"></div>
+        </div>
+        <div class="field"><label>Description</label><textarea name="description">${D.esc(v.description || '')}</textarea></div>
+        <div class="field"><label>Attachment Description</label><input name="attachmentNote" value="${D.esc(v.attachmentNote || '')}"></div>
+        <div class="field"><label>Remarks</label><textarea name="remarks" style="min-height:55px">${D.esc(v.remarks || '')}</textarea></div>
+        <button type="submit" class="btn-primary">Save Visit Changes</button>
+      </form>
+    `);
+  }
+
+  function saveHelperEditedVisit(e, empId, recordId) {
+    e.preventDefault();
+    if (!isManualAllowed(empId)) return;
+    const v = D.getState().visits.find(x => x.recordId === recordId && x.salespersonId === empId);
+    if (!v) return;
+    const fd = Object.fromEntries(new FormData(e.target).entries());
+    v.date = fd.date || v.date;
+    v.companyName = (fd.companyName || '').trim() || 'General Visit';
+    v.companyType = (fd.companyType || '').trim();
+    v.personName = (fd.personName || '').trim();
+    v.designation = (fd.designation || '').trim();
+    v.contactNumber = (fd.contactNumber || '').trim();
+    v.emailId = (fd.emailId || '').trim();
+    v.meetingType = (fd.meetingType || '').trim() || 'Existing Customer Meeting';
+    v.channel = D.classifyChannel(v.meetingType);
+    v.description = (fd.description || '').trim();
+    v.attachmentNote = (fd.attachmentNote || '').trim();
+    v.remarks = (fd.remarks || '').trim();
+    D.upsertCustomerFromVisit(v);
+    D.saveState(`Edited visit report: ${v.companyName} (${v.date})`, manualActorLabel(empId));
+    document.getElementById('ikan-modal').close();
+    S.toast('Visit report updated!');
+    global.IKAN_APP.render();
+  }
+
+  function helperDeleteVisit(empId, recordId) {
+    if (!isManualAllowed(empId)) return;
+    const st = D.getState();
+    const v = st.visits.find(x => x.recordId === recordId && x.salespersonId === empId);
+    if (!v || !confirm(`Delete visit report for "${v.companyName}" (${v.date})?`)) return;
+    st.visits = st.visits.filter(x => x.recordId !== recordId);
+    D.saveState(`Deleted visit report: ${v.companyName} (${v.date})`, manualActorLabel(empId));
+    S.toast('Visit report deleted.');
     global.IKAN_APP.render();
   }
 
   function saveHelperLeave(e, empId) {
     e.preventDefault();
-    if (global.IKAN_APP.getUser().role !== 'admin') return;
+    if (!isManualAllowed(empId)) return;
     const fd = Object.fromEntries(new FormData(e.target).entries());
-    const days = D.calendarDays(fd.startDate, fd.endDate);
+    const startDate = readManualDateDropdowns(fd, 'lvStart');
+    const endDate = readManualDateDropdowns(fd, 'lvEnd');
+    const days = D.calendarDays(startDate, endDate);
     if (days <= 0) return S.toast('End date must be on or after start date.', true);
     const emp = D.getAllEmployees().find(x => x.id === empId);
     const st = D.getState();
+    if (st.leaveRequests.some(r => r.salespersonId === empId && r.status !== 'Rejected' && r.startDate <= endDate && r.endDate >= startDate)) {
+      return S.toast('Dates overlap an existing leave request.', true);
+    }
     st.leaveRequests.unshift({
       id: D.uid('lv'), salespersonId: empId, type: fd.type || 'Annual Leave',
-      startDate: fd.startDate, endDate: fd.endDate, days,
+      startDate, endDate, days,
       reason: (fd.reason || '').trim(), handover: (fd.handover || '').trim(),
-      status: fd.status || 'Approved', createdAt: new Date().toISOString()
+      status: 'Pending', createdAt: new Date().toISOString()
     });
-    D.saveState(`Admin recorded ${days}d ${fd.type} for ${emp ? emp.name : empId}`, 'admin');
-    S.toast(`Leave saved for ${emp ? emp.name : empId} (${days} day${days === 1 ? '' : 's'}).`);
+    D.addNotification('management', '', `${emp ? emp.name : empId} applied for ${days}d ${fd.type || 'Leave'}`);
+    D.saveState(`Applied ${days}d ${fd.type || 'Leave'} for ${emp ? emp.name : empId}`, manualActorLabel(empId));
+    S.toast(`Leave request submitted for ${emp ? emp.name : empId} (${days} day${days === 1 ? '' : 's'}).`);
     global.IKAN_APP.render();
   }
 
-  function saveHelperSales(e, empId) {
-    e.preventDefault();
-    if (global.IKAN_APP.getUser().role !== 'admin') return;
-    const fd = Object.fromEntries(new FormData(e.target).entries());
-    const yr = String(fd.year || '2026');
-    const mo = Number(fd.month || 0);
+  function commitManualForms(empId, dateIso, endDay) {
+    if (!isManualAllowed(empId)) return;
     const st = D.getState();
-    if (!st.salesData[yr]) st.salesData[yr] = D.createEmptySalesYear();
-    if (!st.salesData[yr][empId]) st.salesData[yr][empId] = D.createEmptySalesRec();
-    const rec = st.salesData[yr][empId];
-    const numOrNull = v => (String(v || '').trim() === '' ? null : Number(v));
-    rec.monthlyActuals[mo] = numOrNull(fd.monthlyActual);
-    rec.monthlyTargets[mo] = numOrNull(fd.monthlyTarget);
-    if (String(fd.annualTarget || '').trim() !== '') rec.annualTarget = Number(fd.annualTarget);
-    st.latestSalesUpdateDate = D.todayIso();
-    const emp = D.getAllEmployees().find(x => x.id === empId);
-    D.saveState(`Admin updated ${D.MONTHS[mo]} ${yr} sales for ${emp ? emp.name : empId}`, 'admin');
-    S.toast(`Sales Performance updated for ${emp ? emp.name : empId} (${D.MONTHS[mo]} ${yr}).`);
+    const emp = D.getAllEmployees().find(x => x.id === empId) || D.getActiveEmployees()[0];
+    const attForm = document.getElementById('helper-att-form');
+    const mtgForm = document.getElementById('helper-meeting-form');
+
+    // 1. Save Attendance (Start / End / Status)
+    const afd = attForm ? Object.fromEntries(new FormData(attForm).entries()) : {};
+    const startT = readTimeDropdowns(afd, 'start', '07:00');
+    let endT = readTimeDropdowns(afd, 'end', '');
+    if (endDay && !endT) endT = D.nowTimeHm();
+    const att = ensureHelperAttendance(empId, dateIso, startT);
+    att.startTime = startT;
+    att.endTime = endT;
+    att.lateMinutes = D.calcLateMinutes(att.startTime, st.settings);
+    att.workLocation = endDay || endT ? 'Work Completed' : (afd.workLocation || 'In office');
+    att.insideOffice = att.workLocation !== 'Field';
+
+    // 2. If user typed meeting details in Section 3, save that visit automatically too!
+    let savedVisitName = '';
+    if (mtgForm) {
+      const mfd = Object.fromEntries(new FormData(mtgForm).entries());
+      const hasAny = (mfd.companyName || '').trim() || (mfd.personName || '').trim() || (mfd.description || '').trim() || (mfd.remarks || '').trim() || (mfd.attachmentNote || '').trim() || HELPER_ATTACHMENT;
+      if (hasAny) {
+        const lat = att.lastLat || '', lng = att.lastLng || '';
+        const compName = (mfd.companyName || '').trim() || 'General Visit';
+        const mType = (mfd.meetingType || '').trim() || 'Existing Customer Meeting';
+        const visit = {
+          recordId: D.uid('visit'), id: st.visits.length,
+          salespersonId: emp.id, salespersonName: emp.name, archivedEmployee: false,
+          date: dateIso || D.todayIso(), companyName: compName,
+          companyType: (mfd.companyType || '').trim(),
+          personName: (mfd.personName || '').trim(), designation: (mfd.designation || '').trim(),
+          countryCode: (mfd.countryCode || '+971').trim() || '+971',
+          contactNumber: (mfd.contactNumber || '').trim(), emailId: (mfd.emailId || '').trim(),
+          meetingType: mType, channel: D.classifyChannel(mType),
+          description: (mfd.description || '').trim(),
+          attachment: HELPER_ATTACHMENT || null,
+          attachmentNote: (mfd.attachmentNote || '').trim(),
+          remarks: (mfd.remarks || '').trim(),
+          latitude: lat, longitude: lng,
+          googleMapsLink: lat && lng ? `https://www.google.com/maps?q=${lat},${lng}` : '',
+          timestamp: new Date().toISOString()
+        };
+        st.visits.unshift(visit);
+        D.upsertCustomerFromVisit(visit);
+        att.events.push({ time: D.nowTimeHm(), label: `Meeting report submitted (${visit.companyName})`, mode: 'MANUAL', status: visit.channel, lat, lng });
+        HELPER_ATTACHMENT = null;
+        savedVisitName = visit.companyName;
+      }
+    }
+
+    // 3. On Evening End Trip: add Return to IKAN Office if route has outside stops & close all open trips
+    if (endDay) {
+      const oLat = Number(st.settings.officeLat || 25.1080264), oLng = Number(st.settings.officeLng || 55.2265437);
+      const pts = att.routePoints || [];
+      if (pts.length && !pts[pts.length - 1].insideOffice) {
+        pts.push({ t: endT, lat: oLat, lng: oLng, acc: 5, insideOffice: true, distM: 0, placeName: 'IKAN Office, Dubai', label: 'Returned to IKAN Office — End Trip' });
+      }
+      att.events.push({ time: endT, label: 'End Trip & Work Completed', mode: 'MANUAL', status: 'Work Completed' });
+      D.addNotification('management', '', `${emp.name} completed shift & ended trip (${D.fmtDate(dateIso)})`);
+    }
+
+    recalcHelperRouteStats(att);
+    D.saveState(endDay ? `Ended trip & day for ${emp.name} (${dateIso})` : `Saved daily progress for ${emp.name} (${dateIso})`, manualActorLabel(empId));
+    S.toast(endDay
+      ? `✅ Trip & Day ended for ${emp.name} (${endT})${savedVisitName ? ' + ' + savedVisitName : ''} — Management Dashboard updated!`
+      : `💾 Progress saved for ${emp.name}${savedVisitName ? ' + ' + savedVisitName : ''}! Tap "End Trip & Update Dashboard" in the evening.`);
     global.IKAN_APP.render();
   }
+
+  function manualSaveProgress(empId, dateIso) { commitManualForms(empId, dateIso, false); }
+  function manualEndDaySubmit(empId, dateIso) { commitManualForms(empId, dateIso, true); }
 
   global.IKAN_MGMT = {
-    renderAdminHelperForm, saveHelperAttendance, helperEndWorkNow, helperAddOfficeStop, helperAddRouteStop, helperRemoveRouteStop,
-    helperAutofillClient, handleHelperAttachment, clearHelperAttachment, saveHelperMeeting, saveHelperLeave, saveHelperSales,
+    renderManualPersonPortal, renderAdminHelperForm, saveHelperAttendance, helperEndWorkNow, manualSaveProgress, manualEndDaySubmit,
+    helperAddOfficeStop, helperAddRouteStop, openHelperEditStopModal, saveHelperEditedStop, helperRemoveRouteStop,
+    helperAutofillClient, handleHelperAttachment, clearHelperAttachment,
+    saveHelperMeeting, openHelperEditVisitModal, saveHelperEditedVisit, helperDeleteVisit, saveHelperLeave,
     renderMgmtOverview, renderEmployeeProfiles, renderLiveTracking, renderAttendanceAnalytics, renderFieldTrips,
     renderVisitReports, viewVisitDetail, renderCustomerDatabase, renderSalesPerformance, renderTasksView, renderSalesMeetingReview,
     renderTvDisplay, stopTvTimers, toggleTvPause, setTvSlide, renderAdminSettings,

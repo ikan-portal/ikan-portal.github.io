@@ -442,7 +442,48 @@
   let DEMO_MODE = false;
   let REAL_STATE_BACKUP = null;
 
-  function saveState(auditAction, actorRole) {
+  function getCurrentSalesUserId() {
+    if (PORTAL_MODE !== 'sales') return '';
+    const d = String(global.__IKAN_DIRECT_USER__ || '').trim().toLowerCase();
+    if (d) return d;
+    try {
+      const u = global.IKAN_APP && global.IKAN_APP.getUser && global.IKAN_APP.getUser();
+      if (u && u.role === 'salesperson' && u.id) return String(u.id).trim().toLowerCase();
+    } catch {}
+    return '';
+  }
+
+  function hasUnfinishedSalesShift(empId) {
+    if (!empId || PORTAL_MODE !== 'sales') return false;
+    const today = todayIso();
+    const attToday = (STATE.attendance || []).find(a => a.salespersonId === empId && a.date === today);
+    if (attToday && !attToday.endTime) return true;
+    const anyOpen = (STATE.attendance || []).some(a => a.salespersonId === empId && !a.endTime);
+    if (anyOpen) return true;
+    // Also hold today's meetings until End Work is tapped if no completed shift exists yet today
+    if (!attToday && (STATE.visits || []).some(v => v.salespersonId === empId && v.date === today)) return true;
+    return false;
+  }
+
+  function buildOutgoingPayload() {
+    if (PORTAL_MODE !== 'sales') return STATE;
+    const empId = getCurrentSalesUserId();
+    if (!empId || !hasUnfinishedSalesShift(empId)) return STATE;
+    const today = todayIso();
+    const openDates = new Set(
+      (STATE.attendance || []).filter(a => a.salespersonId === empId && !a.endTime).map(a => a.date)
+    );
+    openDates.add(today);
+    return {
+      ...STATE,
+      attendance: (STATE.attendance || []).filter(a => !(a.salespersonId === empId && !a.endTime)),
+      gpsLogs: (STATE.gpsLogs || []).filter(g => !(g.salespersonId === empId && openDates.has(g.date))),
+      visits: (STATE.visits || []).filter(v => !(v.salespersonId === empId && openDates.has(v.date))),
+      notifications: (STATE.notifications || []).filter(n => !String(n.text || '').toLowerCase().includes('submitted meeting report'))
+    };
+  }
+
+  function saveState(auditAction, actorRole, opts) {
     const keepDays = Math.max(7, Number(STATE.settings.gpsRetentionDays || 90));
     const cutoff = new Date(Date.now() - keepDays * 86400000).toISOString().slice(0, 10);
     STATE.gpsLogs = (STATE.gpsLogs || []).filter(g => !g.date || g.date >= cutoff);
@@ -463,6 +504,12 @@
     // Practice/Training mode is 100% isolated — NEVER writes to the live Google Sheet
     if (IS_PRACTICE) return;
 
+    // On Sales Auto-GPS links, hold all day work locally until End Work is tapped
+    if (opts && opts.localOnly) return;
+    if (PORTAL_MODE === 'sales' && !(opts && opts.forceSync) && hasUnfinishedSalesShift(getCurrentSalesUserId())) {
+      return;
+    }
+
     if (STATE.settings.appsScriptUrl && STATE.settings.autoSyncEnabled) {
       if (navigator.onLine === false) {
         STATE.syncPending = true;
@@ -479,10 +526,11 @@
     const url = (STATE.settings.appsScriptUrl || '').trim();
     if (!url) return { ok: false, message: 'Cloud URL not yet configured.' };
     try {
+      const outPayload = buildOutgoingPayload();
       const res = await fetch(url, {
         method: 'POST',
         headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-        body: JSON.stringify({ action: 'syncState', isAdminOverwrite: Boolean(isAdminOverwrite), payload: STATE })
+        body: JSON.stringify({ action: 'syncState', isAdminOverwrite: Boolean(isAdminOverwrite), payload: outPayload })
       });
       const json = await res.json();
       if (json && json.ok) {
@@ -521,6 +569,26 @@
         LAST_SIG = sig;
         STATE.lastSyncAt = nowTimeHm() + ' UAE';
         STATE.lastSyncError = '';
+
+        // Preserve any local in-progress (un-ended) Sales shift, GPS points & today's meetings before cloud merge
+        const salesEmpId = PORTAL_MODE === 'sales' ? getCurrentSalesUserId() : '';
+        const today = todayIso();
+        const localKeepAtt = salesEmpId
+          ? (STATE.attendance || []).filter(a => a.salespersonId === salesEmpId && (!a.endTime || a.date === today))
+          : [];
+        const localKeepGps = salesEmpId && localKeepAtt.length
+          ? (STATE.gpsLogs || []).filter(g => g.salespersonId === salesEmpId && localKeepAtt.some(a => a.date === g.date))
+          : [];
+        const localKeepVisits = salesEmpId
+          ? (STATE.visits || []).filter(v => v.salespersonId === salesEmpId && (v.date === today || localKeepAtt.some(a => a.date === v.date)))
+          : [];
+        const localKeepPending = salesEmpId
+          ? (STATE.pendingReports || []).filter(r => r.salespersonId === salesEmpId)
+          : [];
+        const localKeepCustomers = salesEmpId && localKeepVisits.length
+          ? (STATE.customers || []).filter(c => localKeepVisits.some(v => String(v.companyName || '').trim().toLowerCase() === String(c.companyName || '').trim().toLowerCase()))
+          : [];
+
         Object.assign(STATE, d, {
           settings: { ...DEFAULT_SETTINGS, ...(STATE.settings || {}), ...(d.settings || {}) },
           passwords: { ...DEFAULT_PASSWORDS, ...(STATE.passwords || {}), ...(d.passwords || {}) },
@@ -529,6 +597,41 @@
           accountsChats: { adil: [], ajay: [], jenny: [], ...(STATE.accountsChats || {}), ...(d.accountsChats || {}) },
           quotations: Array.isArray(d.quotations) ? d.quotations : (STATE.quotations || [])
         });
+
+        // Re-apply preserved local Sales work cleanly (without overwriting other employees!)
+        if (salesEmpId) {
+          localKeepAtt.forEach(la => {
+            const idx = (STATE.attendance || []).findIndex(a => a.salespersonId === la.salespersonId && a.date === la.date);
+            if (idx >= 0) {
+              const cloudA = STATE.attendance[idx];
+              if (!cloudA.endTime || (la.endTime && !cloudA.endTime) || (la.routePoints || []).length >= (cloudA.routePoints || []).length) {
+                STATE.attendance[idx] = la;
+              }
+            } else {
+              STATE.attendance.unshift(la);
+            }
+          });
+          if (localKeepGps.length) {
+            const seenG = new Set((STATE.gpsLogs || []).map(g => g.id));
+            localKeepGps.forEach(g => { if (!seenG.has(g.id)) STATE.gpsLogs.unshift(g); });
+          }
+          if (localKeepVisits.length) {
+            const seenV = new Set((STATE.visits || []).map(v => v.recordId));
+            localKeepVisits.forEach(v => { if (!seenV.has(v.recordId)) STATE.visits.unshift(v); });
+          }
+          if (localKeepPending.length) {
+            const seenP = new Set((STATE.pendingReports || []).map(r => r.id));
+            localKeepPending.forEach(r => { if (!seenP.has(r.id)) STATE.pendingReports.unshift(r); });
+          }
+          if (localKeepCustomers.length) {
+            const seenC = new Set((STATE.customers || []).map(c => String(c.companyName || '').trim().toLowerCase()));
+            localKeepCustomers.forEach(c => {
+              const k = String(c.companyName || '').trim().toLowerCase();
+              if (k && !seenC.has(k)) STATE.customers.push(c);
+            });
+          }
+        }
+
         try { localStorage.setItem(STORAGE_KEY, JSON.stringify(STATE)); } catch {}
         const tag = document.activeElement && document.activeElement.tagName;
         if ((changed || !silent) && !['INPUT', 'TEXTAREA', 'SELECT'].includes(tag) && global.IKAN_APP) {
@@ -762,6 +865,15 @@
     return alerts;
   }
 
+  async function publishSalesDayToCloud(empId, dateIso) {
+    if (IS_PRACTICE || DEMO_MODE) return { ok: true };
+    if (!STATE.settings.appsScriptUrl || !STATE.settings.autoSyncEnabled) return { ok: false };
+    // Pull latest cloud first (preserving this salesperson's completed day) so other employees' data is never overwritten
+    await pullSyncPayload(true);
+    try { localStorage.setItem(STORAGE_KEY, JSON.stringify(STATE)); } catch {}
+    return await pushSyncPayload(false);
+  }
+
   function enterDemoMode() {}
   function exitDemoMode() {}
   function resetPracticeState() {
@@ -781,7 +893,7 @@
     isDemoMode: () => false,
     enterDemoMode, exitDemoMode, resetPracticeState,
     getActiveEmployees, getAllEmployees,
-    saveState, pushSyncPayload, pullSyncPayload,
+    saveState, pushSyncPayload, pullSyncPayload, publishSalesDayToCloud,
     authenticate, saveSession, loadSession,
     upsertCustomerRecord, upsertCustomerFromVisit, createEmptySalesYear, createEmptySalesRec,
     todayIso, nowTimeHm, nowTimeHms, fmtDate, fmtDateFull, fmtAed, fmtNum, esc, uid,

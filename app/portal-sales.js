@@ -251,7 +251,7 @@
                 ptObj.placeName = name;
                 ptObj.label = name;
                 att.lastLocationLabel = name;
-                D.saveState();
+                D.saveState('', '', { localOnly: true });
               }
             }).catch(() => {});
         }
@@ -303,7 +303,7 @@
           st.gpsLogs.unshift({ id: D.uid('gps'), salespersonId: user.id, date: today, time: t, lat, lng, accuracyM: Math.round(acc), insideOffice: true, distanceM: dist, label: 'Office return' });
         }
         LAST_GPS_LOG_AT = nowMs;
-        D.saveState();
+        D.saveState('', '', { localOnly: true });
         if (global.IKAN_APP) global.IKAN_APP.render();
         return;
       }
@@ -324,7 +324,7 @@
       st.gpsLogs.unshift({ id: D.uid('gps'), salespersonId: user.id, date: today, time: t, lat, lng, accuracyM: Math.round(acc), insideOffice: inside, distanceM: dist, label: isFirst ? 'Start Work GPS' : (inside ? 'In office (auto)' : 'Travel route point') });
       if (st.gpsLogs.length > 600) st.gpsLogs.length = 600;
       LAST_GPS_LOG_AT = nowMs;
-      D.saveState();
+      D.saveState('', '', { localOnly: true });
       if (global.IKAN_APP) global.IKAN_APP.render();
     }
   }
@@ -959,7 +959,7 @@
       events: [{ time: t, label: 'Start Work' + (lateMins > 0 ? ` (${D.fmtLate(lateMins)} late)` : ' (On time)'), mode: 'MANUAL', status: 'In Office' }],
       outsideMinutes: 0, travelDistanceM: 0
     });
-    D.saveState(`${user.name} started work at ${t}`, user.name);
+    D.saveState(`${user.name} started work at ${t}`, user.name, { localOnly: true });
     toast(lateMins > 0 ? `Work started at ${t} (${D.fmtLate(lateMins)} late) · Auto GPS active` : `Work started at ${t} — On time · Auto GPS active`);
     startAutoGpsWatch();
     global.IKAN_APP.render();
@@ -975,7 +975,8 @@
     att.events.push({ time: t, label: 'End Work · GPS stopped', mode: 'MANUAL', status: 'Work Completed' });
     stopAutoGpsWatch();
     const pendCount = (D.getState().pendingReports || []).filter(r => r.salespersonId === user.id).length;
-    D.saveState(`${user.name} ended work at ${t}`, user.name);
+    D.saveState(`${user.name} ended work at ${t}`, user.name, { localOnly: true });
+    void D.publishSalesDayToCloud(user.id, att.date);
     toast(pendCount ? `Work ended at ${t}. Reminder: ${pendCount} pending meeting draft(s) can be submitted later.` : `Work ended at ${t}. Daily summary saved.`);
     global.IKAN_APP.render();
   }
@@ -1072,7 +1073,7 @@
     d.pendingId = rec.id;
     const idx = st.pendingReports.findIndex(r => r.id === rec.id);
     if (idx >= 0) st.pendingReports[idx] = rec; else st.pendingReports.unshift(rec);
-    D.saveState(`${u.name} saved meeting draft`, u.name);
+    D.saveState(`${u.name} saved meeting draft`, u.name, { localOnly: true });
     toast('Draft saved.');
     global.IKAN_APP.render();
   }
@@ -1138,8 +1139,10 @@
     DRAFTS.splice(DRAFT_IDX, 1);
     if (!DRAFTS.length) DRAFTS = [blankDraft(u.id)];
     DRAFT_IDX = 0;
+    const attNow = D.getTodayAttendance(u.id);
+    const dayAlreadyEnded = Boolean(attNow && attNow.endTime);
     D.addNotification('management', '', `${u.name} submitted meeting report (${saved.companyName})`);
-    D.saveState(`${u.name} submitted meeting report (${saved.companyName})`, u.name);
+    D.saveState(`${u.name} submitted meeting report (${saved.companyName})`, u.name, { localOnly: !dayAlreadyEnded });
     toast(`Meeting report for ${saved.companyName} saved!`);
     global.IKAN_APP.render();
   }
@@ -1150,7 +1153,9 @@
     if (!ready.length) return toast('Enter at least one detail or attachment in a draft first.', true);
     ready.forEach(d => commitSingleDraft(d, u));
     DRAFTS = [blankDraft(u.id)]; DRAFT_IDX = 0;
-    D.saveState(`${u.name} submitted ${ready.length} meeting reports`, u.name);
+    const attNow = D.getTodayAttendance(u.id);
+    const dayAlreadyEnded = Boolean(attNow && attNow.endTime);
+    D.saveState(`${u.name} submitted ${ready.length} meeting reports`, u.name, { localOnly: !dayAlreadyEnded });
     toast(`${ready.length} meeting report(s) submitted!`);
     global.IKAN_APP.render();
   }
